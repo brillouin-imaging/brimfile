@@ -7,6 +7,6 @@
     "pyodide": "~314.0",
     "zarrita": "0.7.5",
     "@zarrita/storage": "0.2.0",
-    "fast-xml-parser": "5.11.1"
+    "fast-xml-parser": "5.12.1"
   }
 }
