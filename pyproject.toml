@@ -31,12 +31,12 @@ classifiers = [
 ]
 keywords = ["Brillouin microscopy"]
 dependencies = [
-  "zarr >= 3.1.1",
+  "zarr >= 3.1.1; sys_platform != 'emscripten'",  # not on pyodide
   "numpy"
 ]
 
 [project.optional-dependencies]
-remote-store = ["zarr[remote]>=3.1.1", "s3fs"]
+remote-store = ["zarr[remote]>=3.1.1; sys_platform != 'emscripten'", "s3fs"]
 export-tiff = ["tifffile"]
 converter = ["h5py"]
 
