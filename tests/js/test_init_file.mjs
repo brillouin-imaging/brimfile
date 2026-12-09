@@ -57,3 +57,51 @@ test('ZIP and URL inputs retain their existing names and dispatch', async (t) =>
   assert.equal(zipResult.zarr_file_js.is_ready(), true);
   assert.equal(urlResult.zarr_file_js.is_ready(), true);
 });
+
+test('get_array_slice normalizes zarrita custom arrays and Float16Array for Pyodide', async () => {
+  const zarr = await import('zarrita');
+  const store = new Map();
+  const root = zarr.root(store);
+  await zarr.create(root, { attributes: {} });
+
+  const boolArr = await zarr.create(root.resolve('bool_ds'), {
+    shape: [2, 2],
+    chunkShape: [2, 2],
+    dtype: 'bool',
+  });
+  await zarr.set(boolArr, null, {
+    data: new zarr.BoolArray([true, false, false, true]),
+    shape: [2, 2],
+    stride: [2, 1],
+  });
+
+  if (typeof Float16Array !== 'undefined') {
+    const f16Arr = await zarr.create(root.resolve('f16_ds'), {
+      shape: [3],
+      chunkShape: [3],
+      dtype: 'float16',
+    });
+    await zarr.set(f16Arr, null, {
+      data: new Float16Array([1.5, -2.25, 3.0]),
+      shape: [3],
+      stride: [1],
+    });
+  }
+
+  const zf = new ZarrFile();
+  zf.store = store;
+  zf.root = await zarr.open.v3(store, { kind: 'group' });
+  zf.ready = true;
+
+  const boolSlice = await zf.get_array_slice('bool_ds', [[0, 2], [0, 2]]);
+  assert.equal(boolSlice.dtype, 'bool');
+  assert.ok(boolSlice.data instanceof Uint8Array);
+  assert.deepEqual(Array.from(boolSlice.data), [1, 0, 0, 1]);
+
+  if (typeof Float16Array !== 'undefined') {
+    const f16Slice = await zf.get_array_slice('f16_ds', [[0, 3]]);
+    assert.equal(f16Slice.dtype, 'float16');
+    assert.ok(f16Slice.data instanceof Uint16Array);
+    assert.equal(f16Slice.data.length, 3);
+  }
+});

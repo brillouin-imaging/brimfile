@@ -213,25 +213,43 @@ class ZarrFile {
   }
 
   async get_array_slice(full_path, indices){
+    const plain_indices = typeof indices?.toJs === "function" ? indices.toJs({ create_pyproxies: false }) : indices;
     await this.#wait_for_ready()
+    full_path = standardize_path(full_path);
     const array = await zarr.open.v3(this.root.resolve(full_path), { kind: "array" });
     function undef2null(obj) {return obj===undefined?null:obj;}
     let js_indices = [];
-    for (let i of indices) {
+    for (let i of plain_indices) {
       js_indices.push(zarr.slice(undef2null(i[0]), undef2null(i[1])))
     }
     const res = await zarr.get(array, js_indices);
-    return res
+    // Normalize non-standard zarrita chunk buffers for Pyodide FFI (tested against Pyodide 314.0.7):
+    // - BoolArray / UnicodeStringArray / ByteStringArray are custom zarrita classes that
+    //   Pyodide's built-in `.to_py()` otherwise leaves as JsProxy objects.
+    // - Float16Array is not yet supported by Pyodide's TypedArray FFI and raises RuntimeError.
+    // Using Uint8Array / Uint16Array over the existing ArrayBuffer provides zero-copy views
+    // that Python casts back to `bool` / `float16` via `dtype`.
+    let data = res.data;
+    if (data instanceof zarr.BoolArray) {
+      data = new Uint8Array(data.buffer, data.byteOffset, data.byteLength);
+    } else if (typeof Float16Array !== "undefined" && data instanceof Float16Array) {
+      data = new Uint16Array(data.buffer, data.byteOffset, data.length);
+    } else if (data instanceof zarr.UnicodeStringArray || data instanceof zarr.ByteStringArray) {
+      data = Array.from(data);
+    }
+    return { data, shape: res.shape, stride: res.stride, dtype: array.dtype };
   }
 
   async get_array_shape(full_path){
     await this.#wait_for_ready()
+    full_path = standardize_path(full_path);
     const array = await zarr.open.v3(this.root.resolve(full_path), { kind: "array" });
     return array.shape;
   }
 
   async get_array_dtype(full_path){
     await this.#wait_for_ready()
+    full_path = standardize_path(full_path);
     const array = await zarr.open.v3(this.root.resolve(full_path), { kind: "array" });
     return array.dtype;
   }
@@ -346,6 +364,8 @@ class ZarrFile {
   }
 
   async isArray(full_path) {
+    await this.#wait_for_ready()
+    full_path = standardize_path(full_path);
     try {
         await zarr.open.v3(this.root.resolve(full_path), { kind: "array" });
         return true;
@@ -354,6 +374,8 @@ class ZarrFile {
     }
   }
   async isGroup(full_path) {
+    await this.#wait_for_ready()
+    full_path = standardize_path(full_path);
     try {
         await zarr.open.v3(this.root.resolve(full_path), { kind: "group" });
         return true;

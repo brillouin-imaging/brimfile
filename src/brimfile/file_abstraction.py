@@ -290,90 +290,442 @@ if not TYPE_CHECKING and "pyodide" in sys.modules:  # using javascript based zar
     import operator
 
     import pyodide
-    
+    import pyodide.ffi
+
+    _JS_NULL_TYPES: tuple[type[Any], ...] = (
+        (pyodide.ffi.JsNull,) if hasattr(pyodide.ffi, "JsNull") else ()
+    )
+    _JS_NULL: Any = getattr(pyodide.ffi, "jsnull", object())
+    # Pyodide 314.0+ translates JS `bigint` values into `pyodide.ffi.JsBigInt`
+    # (an `int` subclass that round-trips back to JS `bigint`). Convert it to
+    # plain Python `int` so no `pyodide.ffi` subtype crosses into Python.
+    _JS_BIGINT_TYPES: tuple[type[Any], ...] = (
+        (pyodide.ffi.JsBigInt,) if hasattr(pyodide.ffi, "JsBigInt") else ()
+    )
+
+    def _default_js_converter(value: Any, convert: Any, cache: Any) -> Any:
+        """
+        Fallback converter passed as ``default_converter`` to ``JsProxy.to_py()``.
+
+        Pyodide invokes this callback whenever it encounters a JavaScript object
+        that has no built-in Python conversion (where ``to_py()`` would otherwise
+        leave a ``JsProxy`` in the result). It unboxes JS wrapper primitives
+        (``String``, ``Number``, ``Boolean``, ``BigInt``), converts custom JS
+        iterables into Python lists, and raises ``TypeError`` for opaque JS
+        objects after clearing local ``JsProxy`` references so raised tracebacks
+        do not retain them.
+
+        Args:
+            value: The ``JsProxy`` currently being converted.
+            convert: Recursive conversion callback provided by ``JsProxy.to_py()``.
+            cache: Memoization callback provided by ``JsProxy.to_py()`` to register
+                container results before recursing into self-referential structures.
+
+        Returns:
+            A native Python representation of ``value``.
+
+        Raises:
+            TypeError: If ``value`` cannot be converted without leaking a ``JsProxy``.
+        """
+        ctor = getattr(value, "constructor", None)
+        ctor_name = getattr(ctor, "name", None) if ctor is not None else None
+        if ctor_name in ("String", "Number", "Boolean", "BigInt"):
+            prim = value.valueOf()
+            value = None
+            ctor = None
+            convert = None
+            cache = None
+            if prim is _JS_NULL or isinstance(prim, _JS_NULL_TYPES):
+                return None
+            if isinstance(prim, _JS_BIGINT_TYPES):
+                return int(prim)
+            if isinstance(prim, pyodide.ffi.JsProxy):
+                prim = None
+                raise TypeError(
+                    f"Cannot convert boxed JavaScript {ctor_name} to a native Python value."
+                )
+            return prim
+        if isinstance(value, pyodide.ffi.JsIterable):
+            result: list[Any] = []
+            cache(value, result)
+            for item in value:
+                result.append(convert(item))
+            return result
+        typeof_str = getattr(value, "typeof", "unknown")
+        value = None
+        ctor = None
+        convert = None
+        cache = None
+        raise TypeError(
+            f"Cannot convert JavaScript object (typeof={typeof_str!r}, "
+            f"constructor={ctor_name!r}) to Python without leaking a JsProxy."
+        )
+
+    def _sanitize_converted_value(val: Any, seen: set[int] | None = None) -> Any:
+        """
+        Recursively normalize Pyodide FFI singletons/subtypes in a converted Python value.
+
+        Replaces ``pyodide.ffi.jsnull`` (``JsNull``) with ``None``, converts
+        ``pyodide.ffi.JsBigInt`` instances to builtin ``int``, and verifies that
+        no ``pyodide.ffi.JsProxy`` remains anywhere inside nested containers
+        (``list``, ``dict``, ``tuple``, ``set``). Lists and dicts are sanitized
+        in place while tracking visited container IDs to handle cycles safely.
+
+        Args:
+            val: Value returned by ``JsProxy.to_py()`` or directly by Pyodide's FFI.
+            seen: Set of ``id()`` values for already-visited mutable containers.
+
+        Returns:
+            The sanitized native Python value with no ``pyodide.ffi`` types.
+
+        Raises:
+            TypeError: If a residual ``JsProxy`` is encountered.
+        """
+        if val is _JS_NULL or isinstance(val, _JS_NULL_TYPES):
+            return None
+        if isinstance(val, _JS_BIGINT_TYPES):
+            return int(val)
+        if isinstance(val, pyodide.ffi.JsProxy):
+            type_name = type(val).__name__
+            val = None
+            raise TypeError(
+                f"A JsProxy of type {type_name} could not be converted to a Python object."
+            )
+        if isinstance(val, list):
+            if seen is None:
+                seen = set()
+            obj_id = id(val)
+            if obj_id in seen:
+                return val
+            seen.add(obj_id)
+            for idx, item in enumerate(val):
+                val[idx] = _sanitize_converted_value(item, seen)
+            return val
+        if isinstance(val, dict):
+            if seen is None:
+                seen = set()
+            obj_id = id(val)
+            if obj_id in seen:
+                return val
+            seen.add(obj_id)
+            bad_key_types = _JS_NULL_TYPES + _JS_BIGINT_TYPES + (pyodide.ffi.JsProxy,)
+            needs_key_rebuild = any(
+                k is _JS_NULL or isinstance(k, bad_key_types) for k in val
+            )
+            if needs_key_rebuild:
+                rebuilt = {
+                    _sanitize_converted_value(k, seen): _sanitize_converted_value(
+                        v, seen
+                    )
+                    for k, v in val.items()
+                }
+                val.clear()
+                val.update(rebuilt)
+            else:
+                for k, v in val.items():
+                    val[k] = _sanitize_converted_value(v, seen)
+            return val
+        if isinstance(val, tuple):
+            return tuple(_sanitize_converted_value(item, seen) for item in val)
+        if isinstance(val, set):
+            return {_sanitize_converted_value(item, seen) for item in val}
+        return val
+
+    def _translate_js_exception(
+        exc: BaseException,
+        *,
+        default_exc_type: type[Exception] = RuntimeError,
+    ) -> Exception:
+        msg = str(exc)
+        name = str(getattr(exc, "name", ""))
+        lower_msg = msg.lower()
+        lower_name = name.lower()
+        if (
+            default_exc_type is KeyError
+            or "notfound" in lower_name
+            or "doesn't exist" in lower_msg
+            or "does not exist" in lower_msg
+            or "not found" in lower_msg
+        ):
+            return KeyError(msg)
+        if "rangeerror" in lower_name or "invalidselection" in lower_name:
+            return IndexError(msg)
+        return default_exc_type(msg)
+
+    async def _call_js_async(
+        zarr_js: Any,
+        method_name: str,
+        *args: Any,
+        default_exc_type: type[Exception] = RuntimeError,
+        error_message: str | None = None,
+    ) -> Any:
+        """
+        Invoke a method on the JS ``ZarrFile`` proxy asynchronously without leaking JS proxies.
+
+        Awaits the JS call if needed, converts the return value through
+        ``_zarrFile.JsProxy_to_py``, and translates any ``pyodide.ffi.JsException``
+        (which is itself a ``JsProxy`` subclass) into a pure Python exception.
+        Local ``JsProxy`` references are cleared in ``finally`` and the Python
+        exception is raised outside the ``except`` block so neither ``__cause__``,
+        ``__context__``, nor traceback frame locals retain any ``JsProxy``.
+
+        Args:
+            zarr_js: JavaScript ``ZarrFile`` proxy instance.
+            method_name: Name of the JS method to invoke on ``zarr_js``.
+            *args: Positional arguments forwarded to the JS method.
+            default_exc_type: Fallback Python exception class when ``JsException``
+                does not match a more specific error category.
+            error_message: Optional fixed message to use with ``default_exc_type``
+                instead of auto-translating the ``JsException`` message.
+
+        Returns:
+            The native Python result of the JS method call.
+
+        Raises:
+            KeyError: If the JS error indicates a missing object or attribute.
+            IndexError: If the JS error indicates an out-of-range/invalid selection.
+            Exception: An instance of ``default_exc_type`` for other JS failures.
+        """
+        py_exc: Exception | None = None
+        res: Any = None
+        js_args = args
+        args = ()
+        try:
+            res = getattr(zarr_js, method_name)(*js_args)
+            if hasattr(res, "__await__"):
+                res = await res
+            return _zarrFile.JsProxy_to_py(res)
+        except pyodide.ffi.JsException as exc:
+            if error_message is not None:
+                py_exc = default_exc_type(error_message)
+            else:
+                py_exc = _translate_js_exception(exc, default_exc_type=default_exc_type)
+        finally:
+            res = None
+            zarr_js = None
+            js_args = ()
+        assert py_exc is not None
+        raise py_exc
+
+    def _call_js_sync(
+        zarr_js: Any,
+        method_name: str,
+        *args: Any,
+        default_exc_type: type[Exception] = RuntimeError,
+        error_message: str | None = None,
+    ) -> Any:
+        """
+        Synchronous counterpart to ``_call_js_async`` using ``pyodide.ffi.run_sync``.
+
+        Calls ``getattr(zarr_js, method_name)(*args)``, blocks via ``run_sync`` if
+        the return value is awaitable, converts the result to native Python types,
+        and translates any ``pyodide.ffi.JsException`` into a pure Python exception
+        without retaining ``JsProxy`` references in exception chains or frame locals.
+
+        Args:
+            zarr_js: JavaScript ``ZarrFile`` proxy instance.
+            method_name: Name of the JS method to invoke on ``zarr_js``.
+            *args: Positional arguments forwarded to the JS method.
+            default_exc_type: Fallback Python exception class for JS failures.
+            error_message: Optional fixed message to use with ``default_exc_type``.
+
+        Returns:
+            The native Python result of the JS method call.
+        """
+        py_exc: Exception | None = None
+        res: Any = None
+        js_args = args
+        args = ()
+        try:
+            res = getattr(zarr_js, method_name)(*js_args)
+            if hasattr(res, "__await__"):
+                res = pyodide.ffi.run_sync(res)
+            return _zarrFile.JsProxy_to_py(res)
+        except pyodide.ffi.JsException as exc:
+            if error_message is not None:
+                py_exc = default_exc_type(error_message)
+            else:
+                py_exc = _translate_js_exception(exc, default_exc_type=default_exc_type)
+        finally:
+            res = None
+            zarr_js = None
+            js_args = ()
+        assert py_exc is not None
+        raise py_exc
+
     async def _awaitable_wrapper(coro: Awaitable[_T]) -> _T:
-        return await coro
+        res = await coro
+        return _zarrFile.JsProxy_to_py(res)  # type: ignore[no-any-return]
+
     def sync(coro: Coroutine[Any, Any, _T]) -> _T:
-        """"
+        """
         Synchronously run an asynchronous coroutine.
         """
-        return pyodide.ffi.run_sync(coro)  # type: ignore[no-any-return]
+        py_exc: Exception | None = None
+        res: Any = None
+        try:
+            res = pyodide.ffi.run_sync(coro)
+            return _zarrFile.JsProxy_to_py(res)  # type: ignore[no-any-return]
+        except pyodide.ffi.JsException as exc:
+            py_exc = _translate_js_exception(exc)
+        finally:
+            res = None
+        assert py_exc is not None
+        raise py_exc
 
-    class _zarrFile:
+    class _zarrFile(FileAbstraction):
         class ZarrArray:
             def __init__(self, zarr_js: Any, dts: Any) -> None:
                 self._zarr_js = zarr_js
-                self.dts = dts            
+                dts_py = _zarrFile.JsProxy_to_py(dts)
+                self.dts = str(dts_py)
+
             def __str__(self) -> str:
                 return str(self.dts)
+
             def __array__(self, dtype: Any = None, copy: Any = None) -> NDArray[Any]:
-                #TODO: implement dtype and copy
-                # see https://numpy.org/doc/stable/user/basics.interoperability.html#dunder-array-interface
-                return self[...]
-            async def to_np_array(self, dtype: Any = None, copy: Any = None) -> NDArray[Any]:
-            # same as __array__ but using async code
-                return np.array(await self.getitem(...))
-            
-            async def getitem(self, index: tuple[Any, ...] | int | slice | EllipsisType) -> NDArray[Any]:
-                def index_to_js_slice(i: Any) -> list[Any]:
+                arr = self[...]
+                if dtype is not None:
+                    return arr.astype(dtype, copy=bool(copy))
+                if copy:
+                    return arr.copy()
+                return arr
+
+            async def to_np_array(
+                self, dtype: Any = None, copy: Any = None
+            ) -> NDArray[Any]:
+                # same as __array__ but using async code
+                arr = await self.getitem(...)
+                if dtype is not None:
+                    return arr.astype(dtype, copy=True if copy is None else bool(copy))
+                if copy is False:
+                    return arr
+                return np.array(arr)
+
+            async def getitem(
+                self, index: tuple[Any, ...] | int | slice | EllipsisType
+            ) -> NDArray[Any]:
+                index = _zarrFile.JsProxy_to_py(index)
+
+                def index_to_js_slice(i: Any) -> list[int | None]:
                     if isinstance(i, slice):
                         if i.step not in (None, 1):
-                            raise NotImplementedError("Currently only slices with step==1 is implemented")
-                        return [i.start, i.stop]
+                            raise NotImplementedError(
+                                "Currently only slices with step==1 is implemented"
+                            )
+                        start = (
+                            None if i.start is None else int(operator.index(i.start))
+                        )
+                        stop = None if i.stop is None else int(operator.index(i.stop))
+                        if (start is not None and start < 0) or (
+                            stop is not None and stop < 0
+                        ):
+                            raise NotImplementedError(
+                                "Currently only positive indices are implemented"
+                            )
+                        return [start, stop]
                     elif isinstance(i, type(Ellipsis)):
-                        raise ValueError("INTERNAL: Ellipsis should have been already substituted")
+                        raise ValueError(
+                            "INTERNAL: Ellipsis should have been already substituted"
+                        )
                     else:
-                        i = operator.index(i)
-                        if i<0:
-                            raise NotImplementedError("Currently only positive indices are implemented")
-                        return [i, i+1]
-                if type(index) is not tuple:
+                        idx = int(operator.index(i))
+                        if idx < 0:
+                            raise NotImplementedError(
+                                "Currently only positive indices are implemented"
+                            )
+                        return [idx, idx + 1]
+
+                if isinstance(index, list):
+                    index = tuple(index)
+                elif type(index) is not tuple:
                     index = (index,)
                 # check that only one Ellipsis is present
                 num_ellipsis = sum(isinstance(i, type(Ellipsis)) for i in index)
-                if num_ellipsis>1:
+                if num_ellipsis > 1:
                     raise ValueError("Only one Ellipsis is allowed!")
                 if num_ellipsis == 1:
                     n_dim = len(self.shape)
-                    if len(index)-1>n_dim:
-                        raise ValueError(f"Expected at most {n_dim} indices and got {len(index)} instead!")
-                    n_null_indices = 1 + n_dim-len(index)
+                    if len(index) - 1 > n_dim:
+                        raise ValueError(
+                            f"Expected at most {n_dim} indices and got {len(index)} instead!"
+                        )
+                    n_null_indices = 1 + n_dim - len(index)
                     new_index: tuple[Any, ...] = ()
                     for i in index:
                         if isinstance(i, type(Ellipsis)):
-                            new_index += (slice(None),)*n_null_indices
+                            new_index += (slice(None),) * n_null_indices
                         else:
                             new_index += (i,)
-                    index = new_index     
-                js_indices: list[list[Any]] = []
+                    index = new_index
+                js_indices: list[list[int | None]] = []
                 for i in index:
                     js_indices.append(index_to_js_slice(i))
-                
-                res = await self._zarr_js.get_array_slice(str(self.dts), js_indices)
-                data = _zarrFile.JsProxy_to_py(res.data)
-                shape = _zarrFile.JsProxy_to_py(res.shape)
-                data = np.array(data)
+
+                res_dict = await _call_js_async(
+                    self._zarr_js,
+                    "get_array_slice",
+                    str(self.dts),
+                    pyodide.ffi.to_js(js_indices, create_pyproxies=False),
+                )
+                raw_data = res_dict["data"]
+                shape = tuple(int(d) for d in res_dict["shape"])
+                dtype = res_dict.get("dtype")
+
+                # Reconstruct NumPy dtypes normalized in `ZarrFile.get_array_slice`
+                # (src/js/zarr_file.js) for Pyodide FFI compatibility (tested on Pyodide 314.0.7):
+                # `float16` arrives as a Uint16Array memoryview, `bool` as a Uint8Array
+                # memoryview, and v2/v3 string arrays as plain Python lists of strings.
+                data: NDArray[Any]
+                if isinstance(raw_data, memoryview):
+                    try:
+                        if dtype == "float16":
+                            data = np.array(raw_data, copy=True).view(np.float16)
+                        elif dtype == "bool":
+                            data = np.array(raw_data, copy=True).astype(bool)
+                        else:
+                            data = np.array(raw_data, copy=True)
+                    finally:
+                        raw_data.release()
+                else:
+                    if dtype == "bool":
+                        data = np.array(raw_data, dtype=bool)
+                    elif isinstance(dtype, str) and dtype == "string":
+                        data = np.array(raw_data, dtype=str)
+                    elif isinstance(dtype, str) and dtype.startswith("v2:U"):
+                        data = np.array(raw_data, dtype=f"U{dtype[4:]}")
+                    elif isinstance(dtype, str) and dtype.startswith("v2:S"):
+                        data = np.array(raw_data, dtype=f"S{dtype[4:]}")
+                    else:
+                        data = np.array(raw_data)
                 data = np.reshape(data, shape)
-                
+
                 # remove singleton dimensions
                 singleton_dims: tuple[int, ...] = ()
                 for i, ind in enumerate(index):
-                    if isinstance(ind, (int, np.integer)):
+                    if not isinstance(ind, slice):
                         singleton_dims += (i,)
-                if len(singleton_dims)>0:
+                if len(singleton_dims) > 0:
                     data = np.squeeze(data, axis=singleton_dims)
-                return data  # type: ignore[no-any-return]            
-            def __getitem__(self, index: tuple[Any, ...] | int | slice | EllipsisType) -> NDArray[Any]:
+                return data  # type: ignore[no-any-return]
+
+            def __getitem__(
+                self, index: tuple[Any, ...] | int | slice | EllipsisType
+            ) -> NDArray[Any]:
                 return sync(self.getitem(index))
-            
+
             @property
-            def shape(self) -> list[int]:
-                if hasattr(self, '_shape'):
+            def shape(self) -> tuple[int, ...]:
+                if hasattr(self, "_shape"):
                     return self._shape
-                else:
-                    res = sync(self._zarr_js.get_array_shape(str(self.dts)))
-                    self._shape = _zarrFile.JsProxy_to_py(res)
-                    return self._shape
+                res = _call_js_sync(
+                    self._zarr_js,
+                    "get_array_shape",
+                    str(self.dts),
+                )
+                self._shape = tuple(int(d) for d in res)
+                return self._shape
+
             @property
             def size(self) -> np.integer[Any]:
                 return np.prod(self.shape)
@@ -381,9 +733,10 @@ if not TYPE_CHECKING and "pyodide" in sys.modules:  # using javascript based zar
             @property
             def ndim(self) -> int:
                 return len(self.shape)
-            
 
-        def __init__(self, zarr_js: Any, filename:str,  *, version: Version = None) -> None:
+        def __init__(
+            self, zarr_js: Any, filename: str, *, version: Version = None
+        ) -> None:
             """
             Initialize the Zarr file.
             Args:
@@ -393,48 +746,136 @@ if not TYPE_CHECKING and "pyodide" in sys.modules:  # using javascript based zar
                 version (Version): Version of the file format to use. Default is None.
             """
             self._zarr_js = zarr_js
-            self.filename = filename
-            self.version = version
+            filename_py = _zarrFile.JsProxy_to_py(filename)
+            self.filename = "" if filename_py is None else str(filename_py)
+            version_py = _zarrFile.JsProxy_to_py(version)
+            if isinstance(version_py, (list, tuple)):
+                if len(version_py) != 3:
+                    raise ValueError(
+                        f"version must be a 3-tuple of ints or None, got {version_py!r}"
+                    )
+                self.version = (
+                    int(version_py[0]),
+                    int(version_py[1]),
+                    int(version_py[2]),
+                )
+            elif version_py is None:
+                self.version = None
+            else:
+                raise TypeError(
+                    f"version must be a 3-tuple of ints or None, got {type(version_py).__name__}"
+                )
 
         @staticmethod
         def JsProxy_to_py(jsproxy: Any) -> Any:
-            #alternatively one can use isinstance(jsproxy, pyodide.ffi.JsProxy)
-            if hasattr(jsproxy, "to_py"):
-                return jsproxy.to_py()
-            return jsproxy
-        
+            if jsproxy is _JS_NULL or isinstance(jsproxy, _JS_NULL_TYPES):
+                return None
+            conv_err: TypeError | None = None
+            try:
+                if isinstance(jsproxy, pyodide.ffi.JsProxy):
+                    converted = jsproxy.to_py(default_converter=_default_js_converter)
+                    jsproxy = None
+                    return _sanitize_converted_value(converted)
+                if hasattr(jsproxy, "to_py"):
+                    converted = jsproxy.to_py()
+                    jsproxy = None
+                    return _sanitize_converted_value(converted)
+                return _sanitize_converted_value(jsproxy)
+            except TypeError as exc:
+                conv_err = TypeError(str(exc))
+            finally:
+                jsproxy = None
+            assert conv_err is not None
+            raise conv_err
+
         # -------------------- Attribute Management --------------------
-        async def get_attr(self, full_path: Any, attr_name: Any) -> Any: 
-            try: 
-                res = await self._zarr_js.get_attribute(str(full_path), str(attr_name))
-            except pyodide.ffi.JsException as exc:
-                raise KeyError(
+        async def create_attr(
+            self, obj: Any, name: str, data: Any, **kwargs: Any
+        ) -> None:
+            raise NotImplementedError(
+                "Write operations are not supported in the Pyodide backend."
+            )
+
+        async def get_attr(self, full_path: Any, attr_name: Any) -> Any:
+            return await _call_js_async(
+                self._zarr_js,
+                "get_attribute",
+                str(full_path),
+                str(attr_name),
+                default_exc_type=KeyError,
+                error_message=(
                     f"Attribute {attr_name!r} does not exist on object {full_path!r}"
-                ) from exc
-            return _zarrFile.JsProxy_to_py(res)
-        
+                ),
+            )
+
         # -------------------- Group Management --------------------
-        async def open_group(self, full_path: str) -> Any:
-            res = await self._zarr_js.open_group(str(full_path))
-            return res
-        
+        async def open_group(self, full_path: str, **kwargs: Any) -> Any:
+            for k in kwargs:
+                warnings.warn(f"'{k}' argument not supported by 'open_group' in zarr")
+            return await _call_js_async(
+                self._zarr_js,
+                "open_group",
+                str(full_path),
+            )
+
+        async def create_group(self, full_path: str, **kwargs: Any) -> Any:
+            raise NotImplementedError(
+                "Write operations are not supported in the Pyodide backend."
+            )
+
         # -------------------- Dataset Management --------------------
         async def open_dataset(self, full_path: str) -> ZarrArray:
-            dts = await self._zarr_js.open_dataset(str(full_path))
+            dts = await _call_js_async(
+                self._zarr_js,
+                "open_dataset",
+                str(full_path),
+            )
             return _zarrFile.ZarrArray(self._zarr_js, dts)
-        
+
+        async def create_dataset(
+            self,
+            parent_group: Any,
+            name: str,
+            data: ArrayLike,
+            chunk_size: tuple[int, ...] | None = None,
+            compression: FileAbstraction.Compression | None = None,
+        ) -> Any:
+            raise NotImplementedError(
+                "Write operations are not supported in the Pyodide backend."
+            )
+
         # -------------------- Listing --------------------
         async def list_objects(self, full_path: Any) -> list[str]:
-            res = await self._zarr_js.list_objects(str(full_path))
-            return _zarrFile.JsProxy_to_py(res)  # type: ignore[no-any-return]
+            return await _call_js_async(  # type: ignore[no-any-return]
+                self._zarr_js,
+                "list_objects",
+                str(full_path),
+            )
+
         async def object_exists(self, full_path: Any) -> bool:
-            res = await self._zarr_js.object_exists(str(full_path))
-            return _zarrFile.JsProxy_to_py(res)  # type: ignore[no-any-return]
+            res = await _call_js_async(
+                self._zarr_js,
+                "object_exists",
+                str(full_path),
+            )
+            return bool(res)
+
         async def list_attributes(self, full_path: Any) -> list[str]:
-            res = await self._zarr_js.list_attributes(str(full_path))
-            return _zarrFile.JsProxy_to_py(res)  # type: ignore[no-any-return]
-        
-         # -------------------- File Management --------------------
+            return await _call_js_async(  # type: ignore[no-any-return]
+                self._zarr_js,
+                "list_attributes",
+                str(full_path),
+            )
+
+        # -------------------- Descriptor --------------------
+        async def _generate_json_descriptor(self) -> str:
+            res = await _call_js_async(
+                self._zarr_js,
+                "generateJsonDescriptor",
+            )
+            return str(res)
+
+        # -------------------- File Management --------------------
 
         def close(self) -> None:
             pass
@@ -442,7 +883,7 @@ if not TYPE_CHECKING and "pyodide" in sys.modules:  # using javascript based zar
         # -------------------- Properties --------------------
         async def is_read_only(self) -> bool:
             return True
-    
+
     # used by _async_getitem
     _ZarrAsyncArray = _zarrFile.ZarrArray
     _ZarrArray = _zarrFile.ZarrArray

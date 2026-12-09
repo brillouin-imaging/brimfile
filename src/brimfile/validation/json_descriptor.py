@@ -95,5 +95,5 @@ else:
             A pretty-printed JSON string describing the full hierarchy.
         """
 
-        return sync(file._zarr_js.generateJsonDescriptor())
+        return sync(file._generate_json_descriptor())
     

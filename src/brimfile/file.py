@@ -37,6 +37,17 @@ class File:
 
     if not TYPE_CHECKING and "pyodide" in sys.modules:
         def __init__(self, file: Any) -> None:
+            import pyodide.ffi
+
+            if isinstance(file, pyodide.ffi.JsProxy) or (
+                hasattr(pyodide.ffi, "JsNull")
+                and isinstance(file, pyodide.ffi.JsNull)
+            ):
+                file = None
+                raise TypeError(
+                    "file must be a Python FileAbstraction (_AbstractFile) instance, "
+                    "not a raw JavaScript proxy."
+                )
             self._file = file
             self._file.version = self._get_file_version_tuple()
             if not self.is_valid():

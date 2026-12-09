@@ -35,6 +35,52 @@ jobs:
       working-directory: tests/js
       run: npm install
 
+    - name: Check Pyodide version against latest panel release
+      run: |
+        python - <<'PY'
+        import ast
+        import json
+        import urllib.request
+        from pathlib import Path
+
+        pkg_ver = json.loads(Path("tests/js/package.json").read_text(encoding="utf-8"))["devDependencies"]["pyodide"]
+        installed_ver = json.loads(Path("tests/js/node_modules/pyodide/package.json").read_text(encoding="utf-8"))["version"]
+
+        try:
+            with urllib.request.urlopen("https://pypi.org/pypi/panel/json", timeout=10) as resp:
+                latest_panel = json.load(resp)["info"]["version"]
+            raw_url = f"https://raw.githubusercontent.com/holoviz/panel/v{latest_panel}/panel/io/convert.py"
+            with urllib.request.urlopen(raw_url, timeout=10) as resp:
+                source = resp.read().decode("utf-8")
+
+            expected = None
+            for node in ast.parse(source).body:
+                if isinstance(node, ast.Assign):
+                    for target in node.targets:
+                        if isinstance(target, ast.Name) and target.id == "PYODIDE_VERSION":
+                            expected = str(ast.literal_eval(node.value)).lstrip("v")
+                            break
+            if expected is None:
+                print("::warning title=Pyodide version check::Could not find PYODIDE_VERSION in panel/io/convert.py.")
+            else:
+                print(
+                    f"panel v{latest_panel} PYODIDE_VERSION={expected}, "
+                    f"package.json={pkg_ver}, installed={installed_ver}"
+                )
+                if installed_ver != expected or pkg_ver != expected:
+                    print(
+                        f"::warning title=Pyodide version mismatch::"
+                        f"tests/js uses pyodide {installed_ver} (package.json: {pkg_ver}), "
+                        f"while panel v{latest_panel} ships {expected}. "
+                        f"Consider updating tests/js/package.json."
+                    )
+        except Exception as exc:
+            print(f"::warning title=Pyodide version check::Could not query latest panel PYODIDE_VERSION: {exc}")
+        PY
+
+    - name: Run JS unit tests
+      run: node --test tests/js/test_init_file.mjs
+
     - name: Run pyodide tests with pytest
       env:
         PYTHONASYNCIODEBUG: true
