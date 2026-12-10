@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, TypeVar
+from typing import TYPE_CHECKING, TypeVar, get_args, get_origin
 
 if TYPE_CHECKING:
     from typing import Any
@@ -144,14 +144,35 @@ def _coerce_enum(
             f"Value '{value}' is not a valid {enum_type.__name__}, and no close matches were found."
         )
 
-def _coerce_primitive(expected_type: type, value: Any) -> Any:
-    """Coerce and validate primitive values for metadata fields.
+def _coerce_primitive(expected_type: Any, value: Any) -> Any:
+    """Coerce and validate primitive (and parameterized list) values for metadata fields.
 
-    Float fields accept any real number and are converted to ``float``.
+    Float fields accept any non-bool real number and are converted to ``float``.
     String fields require a ``str`` value.
+    Parameterized ``list[T]`` fields accept ``list``, ``tuple``, or 1-D array-like
+    objects exposing ``ndim`` and ``tolist()``, and recursively coerce each element.
     """
+    origin = get_origin(expected_type)
+    if origin is list:
+        if not isinstance(value, (list, tuple)):
+            if getattr(value, "ndim", None) == 1 and callable(getattr(value, "tolist", None)):
+                value = value.tolist()
+            else:
+                raise TypeError(f"Expected {expected_type}, got {type(value).__name__}")
+        args = get_args(expected_type)
+        if not args:
+            return list(value)
+        elem_type = args[0]
+        coerced_list: list[Any] = []
+        for idx, item in enumerate(value):
+            try:
+                coerced_list.append(_coerce_primitive(elem_type, item))
+            except TypeError as e:
+                raise TypeError(f"Invalid element at index {idx}: {e}") from e
+        return coerced_list
+
     if expected_type is float:
-        if not isinstance(value, Real):
+        if isinstance(value, bool) or not isinstance(value, Real):
             raise TypeError(f"Expected float-like value, got {type(value).__name__}")
         return float(value)
     if expected_type is str:

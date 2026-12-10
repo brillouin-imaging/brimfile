@@ -1,5 +1,6 @@
 """Unit tests for metadata validation helpers."""
 
+import numpy as np
 import pytest
 
 from brimfile.metadata import validation
@@ -172,6 +173,77 @@ def test_validate_single_field_marks_custom_field_without_reporting():
 
 
 @pytest.mark.parametrize(
+    ("raw_value", "expected"),
+    [
+        ([0, 1.5, 2], [0.0, 1.5, 2.0]),
+        ((1, 2, 3), [1.0, 2.0, 3.0]),
+        (np.array([0.5, 1.5, 2.5]), [0.5, 1.5, 2.5]),
+    ],
+)
+def test_validate_single_field_coerces_parameterized_list_of_floats(raw_value, expected):
+    key, value = validation.validate_single_field(
+        Type.Acquisition,
+        "Origin",
+        MetadataItem(raw_value),
+        report_on_invalid=True,
+    )
+
+    assert key == "Origin"
+    assert value.value == expected
+    assert isinstance(value.value, list)
+    assert all(isinstance(v, float) for v in value.value)
+    assert value.validity == MetadataItemValidity.VALID
+
+
+@pytest.mark.parametrize(
+    "bad_value",
+    [
+        42,
+        "123",
+        [1.0, "bad", 3.0],
+        [1.0, True, 3.0],
+        np.zeros((2, 3)),
+    ],
+)
+def test_validate_single_field_rejects_invalid_list_of_floats(bad_value):
+    _, value = validation.validate_single_field(
+        Type.Acquisition,
+        "Origin",
+        MetadataItem(bad_value),
+        report_on_invalid=False,
+    )
+    assert value.validity == MetadataItemValidity.INVALID_VALUE
+
+    with pytest.raises(ValueError):
+        validation.validate_single_field(
+            Type.Acquisition,
+            "Origin",
+            MetadataItem(bad_value),
+            report_on_invalid=True,
+        )
+
+
+@pytest.mark.parametrize("bad_bool", [True, False])
+def test_validate_single_field_rejects_bool_for_float(bad_bool):
+    _, value = validation.validate_single_field(
+        Type.Experiment,
+        "Temperature",
+        MetadataItem(bad_bool, "C"),
+        report_on_invalid=False,
+    )
+    assert value.validity == MetadataItemValidity.INVALID_VALUE
+
+    with pytest.raises(ValueError, match="Expected float-like value"):
+        validation.validate_single_field(
+            Type.Experiment,
+            "Temperature",
+            MetadataItem(bad_bool, "C"),
+            report_on_invalid=True,
+        )
+
+
+
+@pytest.mark.parametrize(
     ("field_name", "item", "expected_validity"),
     [
         ("Temperature", MetadataItem(22.0), MetadataItemValidity.MISSING_UNITS),
@@ -227,3 +299,74 @@ def test_validate_single_field_validation_matrix_with_reporting_warns_unknown_fi
         )
 
     assert value.validity == MetadataItemValidity.UNKNOWN_FIELD
+
+
+@pytest.mark.parametrize(
+    ("raw_value", "expected"),
+    [
+        ([0, 1.5, 2], [0.0, 1.5, 2.0]),
+        ((1, 2, 3), [1.0, 2.0, 3.0]),
+        (np.array([0.5, 1.5, 2.5]), [0.5, 1.5, 2.5]),
+    ],
+)
+def test_validate_single_field_coerces_parameterized_list_of_floats(raw_value, expected):
+    key, value = validation.validate_single_field(
+        Type.Acquisition,
+        "Origin",
+        MetadataItem(raw_value),
+        report_on_invalid=True,
+    )
+
+    assert key == "Origin"
+    assert value.value == expected
+    assert isinstance(value.value, list)
+    assert all(isinstance(v, float) for v in value.value)
+    assert value.validity == MetadataItemValidity.VALID
+
+
+@pytest.mark.parametrize(
+    "bad_value",
+    [
+        42,
+        "123",
+        [1.0, "bad", 3.0],
+        [1.0, True, 3.0],
+        np.zeros((2, 3)),
+    ],
+)
+def test_validate_single_field_rejects_invalid_list_of_floats(bad_value):
+    _, value = validation.validate_single_field(
+        Type.Acquisition,
+        "Origin",
+        MetadataItem(bad_value),
+        report_on_invalid=False,
+    )
+    assert value.validity == MetadataItemValidity.INVALID_VALUE
+
+    with pytest.raises(ValueError):
+        validation.validate_single_field(
+            Type.Acquisition,
+            "Origin",
+            MetadataItem(bad_value),
+            report_on_invalid=True,
+        )
+
+
+@pytest.mark.parametrize("bad_bool", [True, False])
+def test_validate_single_field_rejects_bool_for_float(bad_bool):
+    _, value = validation.validate_single_field(
+        Type.Experiment,
+        "Temperature",
+        MetadataItem(bad_bool, "C"),
+        report_on_invalid=False,
+    )
+    assert value.validity == MetadataItemValidity.INVALID_VALUE
+
+    with pytest.raises(ValueError, match="Expected float-like value"):
+        validation.validate_single_field(
+            Type.Experiment,
+            "Temperature",
+            MetadataItem(bad_bool, "C"),
+            report_on_invalid=True,
+        )
+
