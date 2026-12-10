@@ -1,13 +1,12 @@
 function brimfile_module = init(pythonPath)
-%INIT Initialize the Python environment and load the brimfile package.
-%   mod = brimfile.init() ensures the brimfile Python environment is
-%   configured (via brimfile.setup) and returns the imported Python
-%   `brimfile` module.
+%INIT - Initialize the Python environment and import the brimfile module
+%   MOD = INIT() ensures the brimfile Python environment is configured via
+%   setup and returns the imported Python brimfile module handle.
 %
-%   mod = brimfile.init(pythonPath) initializes brimfile using the
-%   specified Python executable path (or virtual environment folder).
+%   MOD = INIT(pythonPath) initializes brimfile using the specified Python
+%   executable path or virtual environment folder.
 %
-%   See also brimfile.setup, brimfile.File.
+%   See also setup, version, File
 
 arguments
     pythonPath (1,1) string = ""
@@ -41,9 +40,6 @@ if isempty(bf_module)
             "Could not load the brimfile Python module: %s\n" + ...
             "Try running brimfile.setup(Reinstall=true).", ME.message);
     end
-
-    % Initialize/refresh Python enum constants
-    brimfile.const(bf_module);
 end
 
 brimfile_module = bf_module;

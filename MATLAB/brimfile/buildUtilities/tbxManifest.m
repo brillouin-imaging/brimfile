@@ -1,0 +1,36 @@
+function manifest = tbxManifest()
+%TBXMANIFEST - Dependency manifest for the brimfile MATLAB toolbox
+%   MANIFEST = TBXMANIFEST() returns the bill of materials and product
+%   dependencies for packaging MATLAB/brimfile into an installable .mltbx.
+
+    manifest.generated = "2026-12-10";
+    manifest.toolbox_root = fullfile(fileparts(fileparts(mfilename("fullpath"))), "toolbox");
+
+    % Files shipping in the .mltbx (relative to toolbox/)
+    manifest.included = { ...
+        "+brimfile/"; ...
+        "resources/functionSignatures.json"; ...
+        "examples/"; ...
+        "GettingStarted.m"; ...
+        "LICENSE.txt"; ...
+        "THIRD_PARTY_LICENSES.md"; ...
+    };
+
+    % MathWorks product requirements (base MATLAB R2023b+ only)
+    manifest.products = {};
+
+    % MATLAB Add-On dependencies (none)
+    manifest.addons = {};
+
+    % External runtime dependencies (managed on-demand via brimfile.setup)
+    manifest.external = { ...
+        struct("name", "Python brimfile[remote-store,export-tiff]", ...
+               "manager", "brimfile.setup (uv / local Python 3.11+ venv)", ...
+               "license", "LGPL-3.0-or-later"); ...
+    };
+
+    % Resolved external references
+    manifest.resolved = {};
+    manifest.unresolved = {};
+    manifest.ignore_conflicts = {};
+end

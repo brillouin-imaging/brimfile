@@ -1,24 +1,65 @@
 function plan = buildfile
-%BUILDFILE Build plan for checking, testing, and packaging the brimfile MATLAB toolbox.
+%BUILDFILE - Build plan for checking, testing, and packaging brimfile
 %   Run from MATLAB/brimfile:
+%     buildtool clean
 %     buildtool check
 %     buildtool test
+%     buildtool coverage
 %     buildtool package
 %     buildtool package(ToolboxVersion="1.8.0")
 
+import matlab.buildtool.tasks.CleanTask
 import matlab.buildtool.tasks.CodeIssuesTask
 import matlab.buildtool.tasks.TestTask
 
 plan = buildplan(localfunctions);
 
+plan("clean") = CleanTask;
+
 plan("check") = CodeIssuesTask("toolbox", ...
     WarningThreshold=0);
 
-plan("test") = TestTask("../tests/BrimfileToolboxTest.m", ...
-    SourceFiles="toolbox");
+plan("test") = TestTask("../tests", ...
+    SourceFiles="toolbox") ...
+    .addCodeCoverage(fullfile("results", "coverage.mat"));
 
+plan("coverage").Dependencies = "test";
 plan("package").Dependencies = "check";
 plan.DefaultTasks = ["check", "test"];
+end
+
+function coverageTask(context)
+% Report statement code coverage from TestTask results (advisory).
+coverageFile = fullfile(context.Plan.RootFolder, "results", "coverage.mat");
+if ~isfile(coverageFile)
+    context.log("Coverage data not found -- skipping. Run `buildtool test` first.");
+    return
+end
+
+data = load(coverageFile);
+varNames = fieldnames(data);
+if isempty(varNames)
+    context.log("Coverage MAT-file is empty -- skipping.");
+    return
+end
+covResult = data.(varNames{1});
+summary = coverageSummary(covResult, "statement");
+totalStatements = sum(summary(:, 2));
+if totalStatements == 0
+    context.log("No executable statements recorded in coverage report.");
+    return
+end
+
+lineRate = sum(summary(:, 1)) / totalStatements;
+context.log(sprintf("Overall statement coverage: %.1f%% (%d/%d)", ...
+    lineRate * 100, sum(summary(:, 1)), totalStatements));
+for i = 1:size(summary, 1)
+    if summary(i, 2) > 0
+        [~, name, ext] = fileparts(covResult(i).Filename);
+        context.log(sprintf("  %s%s: %d/%d statements", ...
+            name, ext, summary(i, 1), summary(i, 2)));
+    end
+end
 end
 
 function packageTask(context, options)
@@ -74,6 +115,8 @@ else
 end
 
 matlab.addons.toolbox.packageToolbox(opts);
-fprintf("Packaged toolbox: %s (v%s, MATLAB >= %s)\n", ...
-    opts.OutputFile, opts.ToolboxVersion, opts.MinimumMatlabRelease);
+context.assertTrue(isfile(opts.OutputFile), "Toolbox .mltbx package was not created.");
+info = dir(opts.OutputFile);
+context.log(sprintf("Packaged toolbox: %s (v%s, MATLAB >= %s, %.1f KB)", ...
+    opts.OutputFile, opts.ToolboxVersion, opts.MinimumMatlabRelease, info.bytes / 1024));
 end

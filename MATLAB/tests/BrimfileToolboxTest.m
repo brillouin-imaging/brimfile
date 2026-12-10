@@ -1,142 +1,91 @@
-classdef BrimfileToolboxTest < matlab.unittest.TestCase
-    %BRIMFILETOOLBOXTEST End-to-end tests for the brimfile MATLAB toolbox.
+classdef (SharedTestFixtures = {BrimfilePythonFixture}) BrimfileToolboxTest < matlab.unittest.TestCase
+    %BrimfileToolboxTest - Environment, enums, signatures, and packaging tests
 
-    properties (Access = private)
-        RepoRoot (1,1) string
-        ToolboxFolder (1,1) string
-        ProjectFile (1,1) string
-        TempInstallDir (1,1) string
-        PackageSpec (1,1) string
-        AddedPath (1,1) logical = false
+    properties (TestParameter)
+        EnumClass = struct( ...
+            "StoreType", "brimfile.StoreType", ...
+            "Quantity", "brimfile.Quantity", ...
+            "PeakType", "brimfile.PeakType", ...
+            "FitModel", "brimfile.FitModel", ...
+            "MetadataType", "brimfile.MetadataType", ...
+            "MetadataItemValidity", "brimfile.MetadataItemValidity", ...
+            "SubType", "brimfile.SubType", ...
+            "ValidationLevel", "brimfile.ValidationLevel", ...
+            "ValidationType", "brimfile.ValidationType", ...
+            "ImmersionMedium", "brimfile.metadata.ImmersionMedium", ...
+            "SignalType", "brimfile.metadata.SignalType", ...
+            "PhononsMeasured", "brimfile.metadata.PhononsMeasured", ...
+            "PolarizationProbedAnalyzed", "brimfile.metadata.PolarizationProbedAnalyzed", ...
+            "ScanningStrategy", "brimfile.metadata.ScanningStrategy", ...
+            "SpectrometerType", "brimfile.metadata.SpectrometerType", ...
+            "DetectorType", "brimfile.metadata.DetectorType")
     end
 
-    methods (TestClassSetup)
-        function setupEnvironment(testCase)
-            testsDir = string(fileparts(mfilename("fullpath")));
-            testCase.RepoRoot = string(fileparts(fileparts(testsDir)));
-            testCase.ToolboxFolder = string(fullfile(testCase.RepoRoot, "MATLAB", "brimfile", "toolbox"));
-            testCase.ProjectFile = string(fullfile(testCase.RepoRoot, "MATLAB", "brimfile", "brimfile.prj"));
-
-            if ~contains(string(path), testCase.ToolboxFolder)
-                addpath(testCase.ToolboxFolder);
-                testCase.AddedPath = true;
-            end
-
-            testCase.TempInstallDir = string(tempname);
-            testCase.PackageSpec = testCase.RepoRoot + "[remote-store,export-tiff]";
-
-            envInfo = brimfile.setup( ...
-                InstallDir=testCase.TempInstallDir, ...
-                PackageSpec=testCase.PackageSpec, ...
-                AutoApprove=true, ...
-                ForceSwitch=true);
-
-            testCase.verifyEqual(envInfo.Method, "uv");
-            testCase.verifyTrue(isfile(envInfo.Executable));
-        end
-    end
-
-    methods (TestClassTeardown)
-        function teardownEnvironment(testCase)
-            try
-                brimfile.setup( ...
-                    InstallDir=testCase.TempInstallDir, ...
-                    Uninstall=true, ...
-                    ForceSwitch=true, ...
-                    Quiet=true);
-            catch
-            end
-
-            if testCase.AddedPath && contains(string(path), testCase.ToolboxFolder)
-                rmpath(testCase.ToolboxFolder);
-            end
+    methods (Access = private)
+        function fx = getEnvFixture(testCase)
+            %getEnvFixture - Retrieve the shared BrimfilePythonFixture instance
+            fx = testCase.getSharedTestFixtures("BrimfilePythonFixture");
         end
     end
 
     methods (Test)
-        function testInitAndOutOfProcessMode(testCase)
+        function testInitVersionAndOutOfProcessMode(testCase)
             pe = pyenv;
             testCase.verifyEqual(string(pe.ExecutionMode), "OutOfProcess");
             testCase.verifyEqual(string(pe.Status), "Loaded");
 
             brim = brimfile.init();
-            testCase.verifyTrue(~isempty(brim));
+            testCase.verifyNotEmpty(brim);
 
-            c = brimfile.const();
-            testCase.verifyTrue(isfield(c, "StoreType"));
-            testCase.verifyTrue(isfield(c, "AnalysisResults"));
+            ver = brimfile.version();
+            testCase.verifyClass(ver, "string");
+            testCase.verifyGreaterThan(strlength(ver), 0);
         end
 
         function testSetupFastPathReuse(testCase)
+            fx = testCase.getEnvFixture();
             envInfo = brimfile.setup( ...
-                InstallDir=testCase.TempInstallDir, ...
-                PackageSpec=testCase.PackageSpec, ...
+                InstallDir=fx.TempInstallDir, ...
+                PackageSpec=fx.PackageSpec, ...
                 Quiet=true);
 
             testCase.verifyEqual(envInfo.Method, "uv");
             testCase.verifyTrue(isfile(envInfo.Executable));
         end
 
-        function testWriteAndReadRoundTrip(testCase)
-            tmpRoot = string(tempname);
-            mkdir(tmpRoot);
-            cleanupTmp = onCleanup(@() rmdir(tmpRoot, "s")); %#ok<NASGU>
+        function testEnumRoundTrip(testCase, EnumClass)
+            members = enumeration(EnumClass);
+            testCase.verifyNotEmpty(members);
 
-            brimPath = string(fullfile(tmpRoot, "sample.brim.zarr"));
+            firstMember = members(1);
+            pyEnum = firstMember.to_python();
+            roundTripped = feval(EnumClass + ".from_python", pyEnum);
+            testCase.verifyEqual(roundTripped, firstMember);
 
-            % Populate a valid brim file via Python API using modern name=value syntax
-            brim = brimfile.init();
-            pyFile = brim.File.create(brimPath);
+            fromName = feval(EnumClass + ".from_python", string(firstMember));
+            testCase.verifyEqual(fromName, firstMember);
 
-            psd = ones(2, 3, 4, 8);
-            freq = linspace(6, 9, 8);
-            pyPsd = py.numpy.array(psd);
-            pyFreq = py.numpy.array(freq);
-            pyPx = py.tuple({1.0, 0.5, 0.5});
+            fromValue = feval(EnumClass + ".from_python", firstMember.Value);
+            testCase.verifyEqual(fromValue, firstMember);
+        end
 
-            pyData = pyFile.create_data_group(pyPsd, pyFreq, pyPx, name="test_group");
-            mdWriter = brimfile.Metadata(pyData.get_metadata());
-            mdWriter.add(brim.Metadata.Type.Experiment, ...
-                py.dict(Temperature=brim.Metadata.Item(22.5, "C")));
+        function testPy2MatConversions(testCase)
+            brimfile.init();
 
-            shiftArr = py.numpy.full(py.tuple({int32(2), int32(3), int32(4)}), 7.5);
-            widthArr = py.numpy.full(py.tuple({int32(2), int32(3), int32(4)}), 0.4);
-            resDict = py.dict( ...
-                shift=shiftArr, shift_units="GHz", ...
-                width=widthArr, width_units="GHz");
-            pyData.create_analysis_results_group(resDict, resDict, ...
-                name="test_fit", ...
-                fit_model=brim.Data.AnalysisResults.FitModel.Lorentzian);
-            pyFile.close();
+            testCase.verifyEmpty(brimfile.py2mat(py.None));
+            testCase.verifyEqual(brimfile.py2mat(py.str("hello")), "hello");
+            testCase.verifyEqual(brimfile.py2mat(py.int(int32(7))), 7);
+            testCase.verifyEqual(brimfile.py2mat(py.bool(true)), true);
 
-            % Read back through MATLAB wrapper classes
-            f = brimfile.File(brimPath);
-            cleanupFile = onCleanup(@() f.close()); %#ok<NASGU>
+            pyArr = py.numpy.array(single([1.5, 2.5]));
+            matArr = brimfile.py2mat(pyArr);
+            testCase.verifyClass(matArr, "single");
+            testCase.verifyEqual(matArr, single([1.5, 2.5]), AbsTol=single(1e-6));
 
-            testCase.verifyTrue(f.is_read_only());
-
-            groups = f.list_data_groups();
-            testCase.verifyNotEmpty(groups);
-
-            d = f.get_data();
-            testCase.verifyEqual(string(d.get_name()), "test_group");
-
-            [specPsd, specFreq, ~, ~] = d.get_spectrum_in_image([0, 0, 0]);
-            testCase.verifyEqual(numel(specPsd), 8);
-            testCase.verifyEqual(numel(specFreq), 8);
-
-            md = d.get_metadata();
-            mdStruct = md.all_to_dict();
-            testCase.verifyTrue(isstruct(mdStruct));
-
-            ar = d.get_analysis_results();
-            testCase.verifyEqual(string(ar.get_name()), "test_fit");
-
-            Quantity = brimfile.const().AnalysisResults.Quantity;
-            [img, ~] = ar.get_image(Quantity.Shift);
-            testCase.verifyEqual(size(img), [2, 3, 4]);
-            testCase.verifyEqual(double(img(1, 1, 1)), 7.5, AbsTol=1e-6);
-            testCase.verifyEqual(string(ar.get_units(Quantity.Shift)), "GHz");
+            pyDict = py.dict(a=int32(1), b="text");
+            s = brimfile.py2mat(pyDict);
+            testCase.verifyEqual(s.a, 1);
+            testCase.verifyEqual(s.b, "text");
         end
 
         function testRejectWindowsStorePython(testCase)
@@ -146,8 +95,28 @@ classdef BrimfileToolboxTest < matlab.unittest.TestCase
                 "brimfile:WindowsStorePythonUnsupported");
         end
 
+        function testUninstallRemovesManagedFolder(testCase)
+            dummyDir = string(tempname);
+            mkdir(fullfile(dummyDir, "venv"));
+            testCase.verifyTrue(isfolder(dummyDir));
+
+            info = brimfile.setup(InstallDir=dummyDir, Uninstall=true, Quiet=true);
+            testCase.verifyEqual(info.Method, "uninstalled");
+            testCase.verifyFalse(isfolder(dummyDir));
+        end
+
+        function testFunctionSignaturesJsonValid(testCase)
+            fx = testCase.getEnvFixture();
+            sigFile = fullfile(fx.ToolboxFolder, "resources", "functionSignatures.json");
+            testCase.verifyTrue(isfile(sigFile));
+
+            report = validateFunctionSignaturesJSON(sigFile);
+            testCase.verifyEmpty(report);
+        end
+
         function testToolboxPackagingMetadataAndReleaseLimits(testCase)
-            opts = matlab.addons.toolbox.ToolboxOptions(testCase.ProjectFile);
+            fx = testCase.getEnvFixture();
+            opts = matlab.addons.toolbox.ToolboxOptions(fx.ProjectFile);
 
             % Restricts installation to MATLAB R2023b and later
             testCase.verifyEqual(string(opts.MinimumMatlabRelease), "R2023b");
@@ -171,29 +140,19 @@ classdef BrimfileToolboxTest < matlab.unittest.TestCase
             % Supported platforms include Windows, Linux, macOS, and MATLAB Online
             testCase.verifyTrue(logical(opts.SupportedPlatforms.Win64));
             testCase.verifyTrue(logical(opts.SupportedPlatforms.Glnxa64));
-            if isfield(opts.SupportedPlatforms, "Mac")
-                testCase.verifyTrue(logical(opts.SupportedPlatforms.Mac));
-            else
-                testCase.verifyTrue(logical(opts.SupportedPlatforms.Maci64));
-            end
+            hasMac = (isfield(opts.SupportedPlatforms, "Mac") && logical(opts.SupportedPlatforms.Mac)) || ...
+                (isfield(opts.SupportedPlatforms, "Maci64") && logical(opts.SupportedPlatforms.Maci64));
+            testCase.verifyTrue(hasMac);
             testCase.verifyTrue(logical(opts.SupportedPlatforms.MatlabOnline));
 
-            % Getting Started guide and license files are packaged
+            % Getting Started guide, signatures, examples, and licenses are packaged
             testCase.verifyTrue(endsWith(string(opts.ToolboxGettingStartedGuide), "GettingStarted.m"));
             files = string(opts.ToolboxFiles);
             testCase.verifyTrue(any(endsWith(files, "LICENSE.txt")));
             testCase.verifyTrue(any(endsWith(files, "THIRD_PARTY_LICENSES.md")));
+            testCase.verifyTrue(any(endsWith(files, "functionSignatures.json")));
+            testCase.verifyTrue(any(endsWith(files, "demos.xml")));
             testCase.verifyFalse(any(endsWith(files, ".DS_Store")));
-        end
-
-        function testUninstallRemovesManagedFolder(testCase)
-            dummyDir = string(tempname);
-            mkdir(fullfile(dummyDir, "venv"));
-            testCase.verifyTrue(isfolder(dummyDir));
-
-            info = brimfile.setup(InstallDir=dummyDir, Uninstall=true, Quiet=true);
-            testCase.verifyEqual(info.Method, "uninstalled");
-            testCase.verifyFalse(isfolder(dummyDir));
         end
     end
 end

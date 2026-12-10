@@ -8,17 +8,32 @@ on:
     paths:
       - 'MATLAB/**'
       - 'src/**'
+      - 'scripts/generate_matlab_wrappers.py'
       - 'pyproject.toml'
       - '.github/workflows/matlab_toolbox.yml'
   push:
     branches: [ main ]
     paths:
       - 'MATLAB/**'
+      - 'src/**'
+      - 'scripts/generate_matlab_wrappers.py'
       - '.github/workflows/matlab_toolbox.yml'
 
 jobs:
+  check-wrapper-parity:
+    name: Check MATLAB Wrapper Generation & API Parity
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.11'
+      - run: pip install -e ".[remote-store,export-tiff]"
+      - run: python scripts/generate_matlab_wrappers.py --check
+
   test-toolbox:
     name: Test MATLAB Toolbox (${{ matrix.os }})
+    needs: check-wrapper-parity
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false

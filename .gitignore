@@ -9,6 +9,8 @@ src/brimfile/converter/__pycache__/*
 *.asv
 .buildtool/
 *.mltbx
+MATLAB/brimfile/results/
+MATLAB/brimfile/release/
 # Test artifacts
 *.brim.zarr/
 *.brim.zip

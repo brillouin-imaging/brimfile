@@ -1,6 +1,6 @@
 %[text] # Getting Started with brimfile for MATLAB
-%[text] **brimfile** is a MATLAB wrapper around the Python [`brimfile`](https://pypi.org/project/brimfile/) package for reading and writing Brillouin microscopy (`.brim.zarr`) files containing spectral data, analysis results, and metadata.
-%[text] Explore the [full brimfile documentation](https://brillouin-imaging.github.io/brimfile/) or the [GitHub repository](https://github.com/brillouin-imaging/brimfile) for detailed API references and file format specifications.
+%[text] **brimfile** is a MATLAB wrapper around the Python [`brimfile`](https://pypi.org/project/brimfile/) package for reading, writing, validating, and exporting Brillouin microscopy (`.brim.zarr`) files containing spectral data, calibration data, analysis results, and metadata.
+%[text] All group indices, peak indices, material indices, and spatial coordinates `[z, y, x]` use **0-based indexing** to match the brim file specification and Python `brimfile`. Explore the [full brimfile documentation](https://brillouin-imaging.github.io/brimfile/) or the [GitHub repository](https://github.com/brillouin-imaging/brimfile) for detailed specifications.
 %[text:tableOfContents]{"heading":"Contents"}
 %%
 %[text] ## Requirements and Compatibility
@@ -13,76 +13,143 @@
 %[text:table]
 %%
 %[text] ## Automatic Python Environment Setup
-%[text] On first use (or when calling `brimfile.setup()`), if `brimfile` is not already available in your active MATLAB Python environment, a confirmation dialog displays the planned actions and clickable license links before downloading or creating anything. Once confirmed, `brimfile` performs the following steps:
-%[text] 1. Uses **Astral `uv`** (downloading the standalone `uv` binary into `fullfile(prefdir, "brimfile", "bin")` if `uv` is not already on your system `PATH`).
-%[text] 2. Creates a new isolated Python virtual environment under `fullfile(prefdir, "brimfile", "venv")` (Python 3.11 on R2023b–R2024a; Python 3.12 on R2024b and later) and installs `brimfile[remote-store,export-tiff]`.
-%[text] 3. Configures MATLAB's `pyenv` in `OutOfProcess` mode pointing to the new virtual environment.
-%[text] 4. If `uv` cannot be downloaded (for example behind a restricted firewall), automatically falls back to creating a virtual environment from an existing local Python 3.11+ installation using `venv` and `pip`. \
-%[text] Run the section below to configure the Python environment explicitly (this also runs automatically the first time you call `brimfile.File`):
+%[text] On first use (or when calling `brimfile.setup()`), if `brimfile` is not already available in your active MATLAB Python environment, a confirmation dialog displays the planned actions and clickable license links before downloading or creating anything. Once confirmed, `brimfile` configures an isolated Python virtual environment in `OutOfProcess` mode:
 envInfo = brimfile.setup();
 disp(envInfo)
 %%
-%[text] ## Quickstart: Creating and Reading a `.brim.zarr` File
-%[text] This self-contained example creates a small synthetic Brillouin dataset in a temporary folder, then opens it using the `brimfile.File` wrapper. For your own data, replace `samplePath` with the path (or remote HTTPS/S3 URL) of your `.brim.zarr` file.
+%[text] ## Quickstart: Creating and Writing a `.brim.zarr` File
+%[text] This self-contained example creates a synthetic 2-D Brillouin dataset using native MATLAB `brimfile.*` classes and enumerations (no direct `py.*` calls required), then opens and visualizes it.
 sampleDir = string(tempname);
 mkdir(sampleDir);
 samplePath = string(fullfile(sampleDir, "demo.brim.zarr"));
-% Generate a 2D synthetic Brillouin shift map and Lorentzian spectra
-[nx, ny, nz] = deal(12, 10, 1);
+
+% Generate a 2-D synthetic Brillouin shift map and Lorentzian spectra
+[nz, ny, nx] = deal(1, 10, 12);
 freqAxis = linspace(6.0, 9.0, 121);
 [xg, yg] = meshgrid(linspace(-1, 1, nx), linspace(-1, 1, ny));
-shiftTrue = 7.5 + 0.6 * exp(-(xg.^2 + yg.^2) / 0.5);
-widthTrue = 0.4 * ones(ny, nx);
+shiftTrue = reshape(7.5 + 0.6 * exp(-(xg.^2 + yg.^2) / 0.5), [nz, ny, nx]);
+widthTrue = 0.4 * ones(nz, ny, nx);
 psdData = zeros(nz, ny, nx, numel(freqAxis));
 for iy = 1:ny
     for ix = 1:nx
-        psdData(1, iy, ix, :) = 1 ./ (1 + ((freqAxis - shiftTrue(iy, ix)) ./ (widthTrue(iy, ix) / 2)).^2);
+        psdData(1, iy, ix, :) = brimfile.fitting_models.lorentzian( ...
+            freqAxis, shiftTrue(1, iy, ix), widthTrue(1, iy, ix), 1.0, 0.0);
     end
 end
-% Save to a .brim.zarr file
-brim = brimfile.init();
-pyFile = brim.File.create(samplePath);
-pyData = pyFile.create_data_group(py.numpy.array(psdData), py.numpy.array(freqAxis), ...
-    py.tuple({1.0, 0.5, 0.5}), name="example_scan");
-mdWriter = brimfile.Metadata(pyData.get_metadata());
-mdWriter.add(brim.Metadata.Type.Experiment, py.dict(Temperature=brim.Metadata.Item(22.0, "C")));
-resDict = py.dict( ...
-    shift=py.numpy.array(reshape(shiftTrue, [nz, ny, nx])), shift_units="GHz", ...
-    width=py.numpy.array(reshape(widthTrue, [nz, ny, nx])), width_units="GHz");
-pyData.create_analysis_results_group(resDict, resDict, name="lorentzian_fit", ...
-    fit_model=brim.Data.AnalysisResults.FitModel.Lorentzian);
-pyFile.close();
+
+% Create the .brim.zarr file and add data, metadata, and analysis results
+fOut = brimfile.File.create(samplePath);
+dOut = fOut.create_data_group(psdData, freqAxis, [1.0, 0.5, 0.5], name="example_scan");
+
+mdOut = dOut.get_metadata();
+mdOut.add(brimfile.MetadataType.Experiment, struct( ...
+    Datetime=datetime("now"), ...
+    Temperature=brimfile.MetadataItem(22.0, "C")));
+mdOut.add(brimfile.MetadataType.Optics, struct( ...
+    Wavelength=brimfile.MetadataItem(660, "nm"), ...
+    Immersion_medium=brimfile.metadata.ImmersionMedium.water));
+
+fitStruct = struct( ...
+    shift=shiftTrue, shift_units="GHz", ...
+    width=widthTrue, width_units="GHz");
+dOut.create_analysis_results_group(fitStruct, fitStruct, ...
+    name="lorentzian_fit", fit_model=brimfile.FitModel.Lorentzian);
+fOut.close();
 %%
 %[text] ## Reading Metadata, Analysis Results, and Spectra
-%[text] Open the `.brim.zarr` file with `brimfile.File`, inspect its groups and metadata, and visualize the Brillouin shift map alongside a single-pixel spectrum.
+%[text] Open the `.brim.zarr` file with `brimfile.File`, inspect its groups and metadata, and plot the Brillouin shift map alongside a single-pixel spectrum (using 0-based coordinates `[0, 5, 6]`).
 f = brimfile.File(samplePath);
-dataGroups = f.list_data_groups();
+dataGroups = f.list_data_groups(retrieve_custom_name=true);
 disp(dataGroups)
-d = f.get_data();
-md = d.get_metadata().all_to_dict();
-disp(md.Experiment)
-ar = d.get_analysis_results();
-Quantity = brimfile.const().AnalysisResults.Quantity;
-[shiftMap, pxSize] = ar.get_image(Quantity.Shift);
-shiftUnits = ar.get_units(Quantity.Shift);
+
+d = f.get_data(0);
+md = d.get_metadata();
+tempItem = md.get("Experiment.Temperature");
+fprintf("Temperature: %.1f %s\n", tempItem.value, tempItem.units);
+
+ar = d.get_analysis_results(0);
+[shiftMap, pxSize] = ar.get_image(brimfile.Quantity.Shift, brimfile.PeakType.average);
+shiftUnits = ar.get_units(brimfile.Quantity.Shift, brimfile.PeakType.AntiStokes);
 [psd, freq, ~, freqUnits] = d.get_spectrum_in_image([0, 5, 6]);
 f.close();
 rmdir(sampleDir, "s");
+
 tiledlayout(1, 2)
 nexttile
 imagesc(squeeze(shiftMap))
 axis image
 colorbar
-title("Brillouin Shift (" + string(shiftUnits) + ")")
+title("Brillouin Shift (" + shiftUnits + ")")
 xlabel("X pixel")
 ylabel("Y pixel")
+
 nexttile
 plot(freq, psd, LineWidth=1.5)
 grid on
-xlabel("Frequency (" + string(freqUnits) + ")")
+xlabel("Frequency (" + freqUnits + ")")
 ylabel("PSD (a.u.)")
-title("Spectrum at Pixel (0, 5, 6)")
+title("Spectrum at 0-based Pixel (0, 5, 6)")
 disp(pxSize)
+%%
+%[text] ## Reading Remote Sample Datasets from S3
+%[text] You can open public `.brim.zarr` files directly over HTTPS without downloading the entire archive first — only the requested Zarr chunks are streamed. Four sample Brillouin microscopy datasets are available in the EBI BioImage Archive S3 bucket (`S-BIAD3424`):
+%[text:table]
+%[text] | Dataset | S3 URL |
+%[text] | --- | --- |
+%[text] | Drosophila - LSBM | `https://livingobjects.ebi.ac.uk/bioimaging-integrator-data/S-BIAD3424/drosophila_LSBM.brim.zarr` |
+%[text] | Zebrafish eye - confocal | `https://livingobjects.ebi.ac.uk/bioimaging-integrator-data/S-BIAD3424/zebrafish_eye_confocal.brim.zarr` |
+%[text] | Zebrafish ECM - SBS | `https://livingobjects.ebi.ac.uk/bioimaging-integrator-data/S-BIAD3424/zebrafish_ECM_SBS.brim.zarr` |
+%[text] | Oil beads - FTBM | `https://livingobjects.ebi.ac.uk/bioimaging-integrator-data/S-BIAD3424/oil_beads_FTBM.brim.zarr` |
+%[text:table]
+%[text] Remote files open in read-only mode (`fRemote.is_read_only()` returns `true`) using `s3fs`, which `brimfile.setup()` installs automatically. Change `selectedSample` below to any of the four dataset names in `sampleUrls` to inspect its data groups, metadata, central Z-slice Brillouin shift map, and a single-pixel spectrum (passing 0-based `[z, y, x]` coordinates to `get_spectrum_in_image`).
+sampleUrls = dictionary( ...
+    ["Drosophila - LSBM", "Zebrafish eye - confocal", "Zebrafish ECM - SBS", "Oil beads - FTBM"], ...
+    [ ...
+        "https://livingobjects.ebi.ac.uk/bioimaging-integrator-data/S-BIAD3424/drosophila_LSBM.brim.zarr", ...
+        "https://livingobjects.ebi.ac.uk/bioimaging-integrator-data/S-BIAD3424/zebrafish_eye_confocal.brim.zarr", ...
+        "https://livingobjects.ebi.ac.uk/bioimaging-integrator-data/S-BIAD3424/zebrafish_ECM_SBS.brim.zarr", ...
+        "https://livingobjects.ebi.ac.uk/bioimaging-integrator-data/S-BIAD3424/oil_beads_FTBM.brim.zarr" ...
+    ]);
+% Select any of the four datasets above to open directly over HTTPS
+selectedSample = "Drosophila - LSBM";
+fRemote = brimfile.File(sampleUrls(selectedSample));
+remoteGroups = fRemote.list_data_groups(retrieve_custom_name=true);
+disp(remoteGroups)
+dRemote = fRemote.get_data(0);
+mdRemote = dRemote.get_metadata();
+wavelength = mdRemote.get("Optics.Wavelength");
+disp(wavelength)
+arRemote = dRemote.get_analysis_results(0);
+[remoteShift, remotePxSize] = arRemote.get_image( ...
+    brimfile.Quantity.Shift, brimfile.PeakType.average);
+remoteShiftUnits = arRemote.get_units(brimfile.Quantity.Shift);
+% Select the central 0-based voxel [z, y, x] (works for both 2-D and 3-D datasets)
+volSize = size(remoteShift, 1:3);
+midCoord = floor(volSize / 2);
+shiftSlice = squeeze(remoteShift(midCoord(1) + 1, :, :));
+[remotePsd, remoteFreq, ~, remoteFreqUnits] = dRemote.get_spectrum_in_image(midCoord);
+fRemote.close();
+disp(remotePxSize)
+tiledlayout(1, 2)
+nexttile
+imagesc(shiftSlice, AlphaData=~isnan(shiftSlice))
+axis image
+colorbar
+title(selectedSample + " — Shift (" + remoteShiftUnits + "), z = " + midCoord(1))
+xlabel("X pixel")
+ylabel("Y pixel")
+nexttile
+plot(remoteFreq, remotePsd, LineWidth=1.5)
+grid on
+xlabel("Frequency (" + remoteFreqUnits + ")")
+ylabel("PSD (a.u.)")
+title("Spectrum at 0-based Pixel [" + join(string(midCoord), ", ") + "]")
+%%
+%[text] ## Exploring the Metadata Schema and Physics Helpers
+%[text] Inspect the brim metadata schema directly in MATLAB or compute reference water Brillouin shifts:
+brimfile.metadata.print_schema(false);
+waterShiftGHz = brimfile.physics.Brillouin_shift_water(660, 22.0, 180.0);
+fprintf("Water Brillouin shift (660 nm, 22 C, 180 deg): %.3f GHz\n", waterShiftGHz);
 %%
 %[text] ## Customizing or Removing the Python Environment
 %[text] You can customize how `brimfile` manages Python using optional name-value arguments to `brimfile.setup`:
