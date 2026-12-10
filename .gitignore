@@ -7,6 +7,8 @@ dist/*
 src/brimfile/converter/__pycache__/*
 # MATLAB files
 *.asv
+.buildtool/
+*.mltbx
 # Test artifacts
 *.brim.zarr/
 *.brim.zip

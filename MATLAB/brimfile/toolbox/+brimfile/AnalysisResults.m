@@ -34,7 +34,7 @@ classdef AnalysisResults
                 elseif nargin == 3
                     obj.pyObj.add_data(data_AntiStokes, data_Stokes);
                 else
-                    % handle additional name-value pairs via pyargs
+                    % Forward additional name-value pairs directly to Python
                     obj.pyObj.add_data(data_AntiStokes, data_Stokes, varargin{:});
                 end
             catch ME

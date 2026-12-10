@@ -26,7 +26,11 @@ classdef Metadata
             if nargin < 4
                 local = false;
             end
-            obj.pyObj.add(type, metadata, local);
+            % Resolve via py.getattr so MATLAB invokes the version-dispatched
+            % instance attribute (add_v0_1 / add_v0_2) rather than the base
+            % class placeholder method.
+            addFn = py.getattr(obj.pyObj, 'add');
+            addFn(type, metadata, local);
         end
     end
 end
