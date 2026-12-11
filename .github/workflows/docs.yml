@@ -4,7 +4,7 @@ name: Generate pdoc documentation
 on:
   push:
     tags:
-      - '*'
+      - 'v[0-9]*'
   workflow_dispatch:
 
 # security: restrict permissions for CI jobs.
