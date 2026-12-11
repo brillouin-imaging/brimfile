@@ -1,0 +1,1139 @@
+{
+  "_schemaVersion": "1.0.0",
+  "brimfile.fitting_models.dho": {
+    "inputs": [
+      {
+        "name": "x",
+        "kind": "required",
+        "type": [
+          "numeric",
+          "real"
+        ]
+      },
+      {
+        "name": "nu0",
+        "kind": "required",
+        "type": [
+          "scalar",
+          "double",
+          "real"
+        ]
+      },
+      {
+        "name": "gamma",
+        "kind": "required",
+        "type": [
+          "scalar",
+          "double",
+          "real"
+        ]
+      },
+      {
+        "name": "a",
+        "kind": "required",
+        "type": [
+          "scalar",
+          "double",
+          "real"
+        ]
+      },
+      {
+        "name": "b",
+        "kind": "required",
+        "type": [
+          "scalar",
+          "double",
+          "real"
+        ]
+      }
+    ],
+    "outputs": [
+      {
+        "name": "y"
+      }
+    ]
+  },
+  "brimfile.fitting_models.gaussian": {
+    "inputs": [
+      {
+        "name": "x",
+        "kind": "required",
+        "type": [
+          "numeric",
+          "real"
+        ]
+      },
+      {
+        "name": "nu0",
+        "kind": "required",
+        "type": [
+          "scalar",
+          "double",
+          "real"
+        ]
+      },
+      {
+        "name": "gamma",
+        "kind": "required",
+        "type": [
+          "scalar",
+          "double",
+          "real"
+        ]
+      },
+      {
+        "name": "a",
+        "kind": "required",
+        "type": [
+          "scalar",
+          "double",
+          "real"
+        ]
+      },
+      {
+        "name": "b",
+        "kind": "required",
+        "type": [
+          "scalar",
+          "double",
+          "real"
+        ]
+      }
+    ],
+    "outputs": [
+      {
+        "name": "y"
+      }
+    ]
+  },
+  "brimfile.fitting_models.get_fit_model": {
+    "inputs": [
+      {
+        "name": "model",
+        "kind": "required"
+      }
+    ],
+    "outputs": [
+      {
+        "name": "fn"
+      }
+    ]
+  },
+  "brimfile.fitting_models.lorentzian": {
+    "inputs": [
+      {
+        "name": "x",
+        "kind": "required",
+        "type": [
+          "numeric",
+          "real"
+        ]
+      },
+      {
+        "name": "nu0",
+        "kind": "required",
+        "type": [
+          "scalar",
+          "double",
+          "real"
+        ]
+      },
+      {
+        "name": "gamma",
+        "kind": "required",
+        "type": [
+          "scalar",
+          "double",
+          "real"
+        ]
+      },
+      {
+        "name": "a",
+        "kind": "required",
+        "type": [
+          "scalar",
+          "double",
+          "real"
+        ]
+      },
+      {
+        "name": "b",
+        "kind": "required",
+        "type": [
+          "scalar",
+          "double",
+          "real"
+        ]
+      }
+    ],
+    "outputs": [
+      {
+        "name": "y"
+      }
+    ]
+  },
+  "brimfile.fitting_models.voigt": {
+    "inputs": [
+      {
+        "name": "x",
+        "kind": "required",
+        "type": [
+          "numeric",
+          "real"
+        ]
+      },
+      {
+        "name": "nu0",
+        "kind": "required",
+        "type": [
+          "scalar",
+          "double",
+          "real"
+        ]
+      },
+      {
+        "name": "gamma_lorentz",
+        "kind": "required",
+        "type": [
+          "scalar",
+          "double",
+          "real"
+        ]
+      },
+      {
+        "name": "gamma_gauss",
+        "kind": "required",
+        "type": [
+          "scalar",
+          "double",
+          "real"
+        ]
+      },
+      {
+        "name": "a",
+        "kind": "required",
+        "type": [
+          "scalar",
+          "double",
+          "real"
+        ]
+      },
+      {
+        "name": "b",
+        "kind": "required",
+        "type": [
+          "scalar",
+          "double",
+          "real"
+        ]
+      }
+    ],
+    "outputs": [
+      {
+        "name": "y"
+      }
+    ]
+  },
+  "brimfile.metadata.print_schema": {
+    "inputs": [
+      {
+        "name": "include_description",
+        "kind": "ordered",
+        "type": [
+          "scalar",
+          "logical"
+        ]
+      },
+      {
+        "name": "description_width",
+        "kind": "namevalue"
+      },
+      {
+        "name": "attr_width",
+        "kind": "namevalue",
+        "type": [
+          "scalar",
+          "numeric",
+          "integer",
+          "positive",
+          "real"
+        ]
+      },
+      {
+        "name": "type_width",
+        "kind": "namevalue"
+      },
+      {
+        "name": "mandatory_width",
+        "kind": "namevalue",
+        "type": [
+          "scalar",
+          "numeric",
+          "integer",
+          "positive",
+          "real"
+        ]
+      }
+    ]
+  },
+  "brimfile.metadata.schema_as_string": {
+    "inputs": [
+      {
+        "name": "include_description",
+        "kind": "ordered",
+        "type": [
+          "scalar",
+          "logical"
+        ]
+      },
+      {
+        "name": "description_width",
+        "kind": "namevalue"
+      },
+      {
+        "name": "attr_width",
+        "kind": "namevalue",
+        "type": [
+          "scalar",
+          "numeric",
+          "integer",
+          "positive",
+          "real"
+        ]
+      },
+      {
+        "name": "type_width",
+        "kind": "namevalue"
+      },
+      {
+        "name": "mandatory_width",
+        "kind": "namevalue",
+        "type": [
+          "scalar",
+          "numeric",
+          "integer",
+          "positive",
+          "real"
+        ]
+      }
+    ],
+    "outputs": [
+      {
+        "name": "txt"
+      }
+    ]
+  },
+  "brimfile.physics.Brillouin_shift_water": {
+    "inputs": [
+      {
+        "name": "wavelength_nm",
+        "kind": "required",
+        "type": [
+          "scalar",
+          "double",
+          "positive",
+          "real"
+        ]
+      },
+      {
+        "name": "temperature_C",
+        "kind": "required",
+        "type": [
+          "scalar",
+          "double",
+          "real"
+        ]
+      },
+      {
+        "name": "scattering_angle_deg",
+        "kind": "required",
+        "type": [
+          "scalar",
+          "double",
+          "real"
+        ]
+      }
+    ],
+    "outputs": [
+      {
+        "name": "shift_ghz"
+      }
+    ]
+  },
+  "brimfile.physics.Brillouin_width_water": {
+    "inputs": [
+      {
+        "name": "wavelength_nm",
+        "kind": "required",
+        "type": [
+          "scalar",
+          "double",
+          "positive",
+          "real"
+        ]
+      },
+      {
+        "name": "temperature_C",
+        "kind": "required",
+        "type": [
+          "scalar",
+          "double",
+          "real"
+        ]
+      },
+      {
+        "name": "scattering_angle_deg",
+        "kind": "required",
+        "type": [
+          "scalar",
+          "double",
+          "real"
+        ]
+      }
+    ],
+    "outputs": [
+      {
+        "name": "width_ghz"
+      }
+    ]
+  },
+  "brimfile.physics.refractive_index_water": {
+    "outputs": [
+      {
+        "name": "n"
+      }
+    ]
+  },
+  "brimfile.subtypes.single_point_VIPA.add_analysis_results_spectral_line": {
+    "inputs": [
+      {
+        "name": "analysis_results",
+        "kind": "required",
+        "type": [
+          "scalar",
+          "brimfile.AnalysisResults"
+        ]
+      },
+      {
+        "name": "spectral_line",
+        "kind": "required",
+        "type": [
+          "numeric",
+          "real"
+        ]
+      },
+      {
+        "name": "linewidth",
+        "kind": "namevalue"
+      },
+      {
+        "name": "compression",
+        "kind": "namevalue",
+        "type": [
+          "scalar",
+          "brimfile.Compression"
+        ]
+      }
+    ]
+  },
+  "brimfile.subtypes.single_point_VIPA.add_calibration_spectral_line": {
+    "inputs": [
+      {
+        "name": "calibration_group",
+        "kind": "required",
+        "type": [
+          "scalar",
+          "brimfile.Calibration"
+        ]
+      },
+      {
+        "name": "spectral_line",
+        "kind": "required"
+      },
+      {
+        "name": "linewidth",
+        "kind": "namevalue"
+      },
+      {
+        "name": "compression",
+        "kind": "namevalue",
+        "type": [
+          "scalar",
+          "brimfile.Compression"
+        ]
+      }
+    ]
+  },
+  "brimfile.subtypes.single_point_VIPA.add_rawdata": {
+    "inputs": [
+      {
+        "name": "data_group",
+        "kind": "required",
+        "type": [
+          "scalar",
+          "brimfile.Data"
+        ]
+      },
+      {
+        "name": "rawdata",
+        "kind": "required"
+      },
+      {
+        "name": "compression",
+        "kind": "namevalue",
+        "type": [
+          "scalar",
+          "brimfile.Compression"
+        ]
+      },
+      {
+        "name": "shape",
+        "kind": "namevalue"
+      }
+    ]
+  },
+  "brimfile.subtypes.single_point_VIPA.add_rawdata_calibration": {
+    "inputs": [
+      {
+        "name": "calibration_group",
+        "kind": "required",
+        "type": [
+          "scalar",
+          "brimfile.Calibration"
+        ]
+      },
+      {
+        "name": "rawdata",
+        "kind": "required"
+      },
+      {
+        "name": "compression",
+        "kind": "namevalue",
+        "type": [
+          "scalar",
+          "brimfile.Compression"
+        ]
+      }
+    ]
+  },
+  "brimfile.subtypes.single_point_VIPA.get_raw_calibration_spectrum_at_coor": {
+    "inputs": [
+      {
+        "name": "calibration_group",
+        "kind": "required",
+        "type": [
+          "scalar",
+          "brimfile.Calibration"
+        ]
+      },
+      {
+        "name": "coor",
+        "kind": "required"
+      },
+      {
+        "name": "m",
+        "kind": "ordered",
+        "type": [
+          "scalar",
+          "numeric",
+          "integer",
+          ">=0",
+          "real"
+        ]
+      }
+    ],
+    "outputs": [
+      {
+        "name": "raw_spectrum"
+      },
+      {
+        "name": "spectral_line"
+      },
+      {
+        "name": "linewidth"
+      }
+    ]
+  },
+  "brimfile.subtypes.single_point_VIPA.get_raw_spectrum_in_image": {
+    "inputs": [
+      {
+        "name": "data_group",
+        "kind": "required",
+        "type": [
+          "scalar",
+          "brimfile.Data"
+        ]
+      },
+      {
+        "name": "coor",
+        "kind": "required"
+      },
+      {
+        "name": "analysis_results",
+        "kind": "namevalue"
+      }
+    ],
+    "outputs": [
+      {
+        "name": "raw_spectrum"
+      },
+      {
+        "name": "spectral_line"
+      },
+      {
+        "name": "linewidth"
+      }
+    ]
+  },
+  "brimfile.subtypes.get_subtype": {
+    "inputs": [
+      {
+        "name": "fileObj",
+        "kind": "required",
+        "type": [
+          "scalar",
+          "brimfile.File"
+        ]
+      }
+    ],
+    "outputs": [
+      {
+        "name": "st"
+      }
+    ]
+  },
+  "brimfile.validation.validate_json": {
+    "inputs": [
+      {
+        "name": "json_descriptor",
+        "kind": "required",
+        "type": [
+          "char",
+          "string",
+          "scalar"
+        ]
+      }
+    ],
+    "outputs": [
+      {
+        "name": "errs"
+      }
+    ]
+  },
+  "brimfile.init": {
+    "inputs": [
+      {
+        "name": "pythonPath",
+        "kind": "ordered",
+        "type": [
+          "scalar",
+          "string"
+        ]
+      }
+    ],
+    "outputs": [
+      {
+        "name": "brimfile_module"
+      }
+    ]
+  },
+  "brimfile.py2mat": {
+    "inputs": [
+      {
+        "name": "pyObj",
+        "kind": "ordered"
+      }
+    ],
+    "outputs": [
+      {
+        "name": "out"
+      }
+    ]
+  },
+  "brimfile.setup": {
+    "inputs": [
+      {
+        "name": "PythonPath",
+        "kind": "namevalue",
+        "type": [
+          "scalar",
+          "string"
+        ]
+      },
+      {
+        "name": "PackageSpec",
+        "kind": "namevalue",
+        "type": [
+          "scalar",
+          "string"
+        ]
+      },
+      {
+        "name": "PythonVersion",
+        "kind": "namevalue",
+        "type": [
+          "scalar",
+          "string"
+        ]
+      },
+      {
+        "name": "InstallDir",
+        "kind": "namevalue",
+        "type": [
+          "scalar",
+          "string"
+        ]
+      },
+      {
+        "name": "UseUv",
+        "kind": "namevalue",
+        "type": [
+          "scalar",
+          "logical"
+        ]
+      },
+      {
+        "name": "Reinstall",
+        "kind": "namevalue",
+        "type": [
+          "scalar",
+          "logical"
+        ]
+      },
+      {
+        "name": "Uninstall",
+        "kind": "namevalue",
+        "type": [
+          "scalar",
+          "logical"
+        ]
+      },
+      {
+        "name": "ForceSwitch",
+        "kind": "namevalue",
+        "type": [
+          "scalar",
+          "logical"
+        ]
+      },
+      {
+        "name": "AutoApprove",
+        "kind": "namevalue",
+        "type": [
+          "scalar",
+          "logical"
+        ]
+      },
+      {
+        "name": "Quiet",
+        "kind": "namevalue",
+        "type": [
+          "scalar",
+          "logical"
+        ]
+      }
+    ],
+    "outputs": [
+      {
+        "name": "envInfo"
+      }
+    ]
+  },
+  "brimfile.version": {
+    "outputs": [
+      {
+        "name": "ver"
+      }
+    ]
+  },
+  "brimfile.metadata.DetectorType.from_python": {
+    "outputs": [
+      {
+        "name": "obj"
+      }
+    ]
+  },
+  "brimfile.metadata.ImmersionMedium.from_python": {
+    "outputs": [
+      {
+        "name": "obj"
+      }
+    ]
+  },
+  "brimfile.metadata.PhononsMeasured.from_python": {
+    "outputs": [
+      {
+        "name": "obj"
+      }
+    ]
+  },
+  "brimfile.metadata.PolarizationProbedAnalyzed.from_python": {
+    "outputs": [
+      {
+        "name": "obj"
+      }
+    ]
+  },
+  "brimfile.metadata.ScanningStrategy.from_python": {
+    "outputs": [
+      {
+        "name": "obj"
+      }
+    ]
+  },
+  "brimfile.metadata.SignalType.from_python": {
+    "outputs": [
+      {
+        "name": "obj"
+      }
+    ]
+  },
+  "brimfile.metadata.SpectrometerType.from_python": {
+    "outputs": [
+      {
+        "name": "obj"
+      }
+    ]
+  },
+  "brimfile.AnalysisResults": {
+    "inputs": [
+      {
+        "name": "pyObj",
+        "kind": "required"
+      }
+    ],
+    "outputs": [
+      {
+        "name": "obj"
+      }
+    ]
+  },
+  "brimfile.Calibration": {
+    "inputs": [
+      {
+        "name": "pyObj",
+        "kind": "required"
+      }
+    ],
+    "outputs": [
+      {
+        "name": "obj"
+      }
+    ]
+  },
+  "brimfile.Compression": {
+    "inputs": [
+      {
+        "name": "compressionType",
+        "kind": "ordered"
+      },
+      {
+        "name": "level",
+        "kind": "ordered"
+      },
+      {
+        "name": "kwargs",
+        "kind": "namevalue",
+        "type": [
+          "scalar",
+          "struct"
+        ]
+      }
+    ],
+    "outputs": [
+      {
+        "name": "obj"
+      }
+    ]
+  },
+  "brimfile.Data": {
+    "inputs": [
+      {
+        "name": "pyObj",
+        "kind": "required"
+      }
+    ],
+    "outputs": [
+      {
+        "name": "obj"
+      }
+    ]
+  },
+  "brimfile.Data.interpolate_spectra": {
+    "inputs": [
+      {
+        "name": "PSD",
+        "kind": "required",
+        "type": [
+          "numeric",
+          "real"
+        ]
+      },
+      {
+        "name": "frequency",
+        "kind": "required",
+        "type": [
+          "numeric",
+          "real"
+        ]
+      },
+      {
+        "name": "new_frequency",
+        "kind": "namevalue"
+      }
+    ],
+    "outputs": [
+      {
+        "name": "interp_PSD"
+      },
+      {
+        "name": "target_frequency"
+      }
+    ]
+  },
+  "brimfile.File": {
+    "inputs": [
+      {
+        "name": "filename",
+        "kind": "required"
+      },
+      {
+        "name": "mode",
+        "kind": "ordered",
+        "type": [
+          "char",
+          "string",
+          "scalar",
+          "choices={'r','r+','a','w','w-'}"
+        ]
+      },
+      {
+        "name": "store_type",
+        "kind": "ordered"
+      },
+      {
+        "name": "validate",
+        "kind": "namevalue",
+        "type": [
+          "scalar",
+          "logical"
+        ]
+      }
+    ],
+    "outputs": [
+      {
+        "name": "obj"
+      }
+    ]
+  },
+  "brimfile.File.create": {
+    "inputs": [
+      {
+        "name": "filename",
+        "kind": "required",
+        "type": [
+          "char",
+          "string",
+          "scalar"
+        ]
+      },
+      {
+        "name": "store_type",
+        "kind": "ordered"
+      },
+      {
+        "name": "brim_version",
+        "kind": "namevalue",
+        "type": [
+          "char",
+          "string",
+          "scalar"
+        ]
+      }
+    ],
+    "outputs": [
+      {
+        "name": "obj"
+      }
+    ]
+  },
+  "brimfile.FitModel.from_python": {
+    "outputs": [
+      {
+        "name": "obj"
+      }
+    ]
+  },
+  "brimfile.Metadata": {
+    "inputs": [
+      {
+        "name": "pyObj",
+        "kind": "required"
+      }
+    ],
+    "outputs": [
+      {
+        "name": "obj"
+      }
+    ]
+  },
+  "brimfile.MetadataItem": {
+    "inputs": [
+      {
+        "name": "val",
+        "kind": "ordered"
+      },
+      {
+        "name": "unitStr",
+        "kind": "ordered"
+      },
+      {
+        "name": "validity",
+        "kind": "namevalue"
+      }
+    ],
+    "outputs": [
+      {
+        "name": "obj"
+      }
+    ]
+  },
+  "brimfile.MetadataItem.from_python": {
+    "inputs": [
+      {
+        "name": "pyObj",
+        "kind": "required"
+      }
+    ],
+    "outputs": [
+      {
+        "name": "obj"
+      }
+    ]
+  },
+  "brimfile.MetadataItem.from_python_tuple": {
+    "inputs": [
+      {
+        "name": "pySeq",
+        "kind": "required"
+      }
+    ],
+    "outputs": [
+      {
+        "name": "arr"
+      }
+    ]
+  },
+  "brimfile.MetadataItemValidity.from_python": {
+    "outputs": [
+      {
+        "name": "obj"
+      }
+    ]
+  },
+  "brimfile.MetadataType.from_python": {
+    "outputs": [
+      {
+        "name": "obj"
+      }
+    ]
+  },
+  "brimfile.PeakType.from_python": {
+    "outputs": [
+      {
+        "name": "obj"
+      }
+    ]
+  },
+  "brimfile.Quantity.from_python": {
+    "outputs": [
+      {
+        "name": "obj"
+      }
+    ]
+  },
+  "brimfile.StoreType.from_python": {
+    "outputs": [
+      {
+        "name": "obj"
+      }
+    ]
+  },
+  "brimfile.SubType.from_python": {
+    "outputs": [
+      {
+        "name": "obj"
+      }
+    ]
+  },
+  "brimfile.ValidationError": {
+    "inputs": [
+      {
+        "name": "level",
+        "kind": "ordered"
+      },
+      {
+        "name": "errType",
+        "kind": "ordered"
+      },
+      {
+        "name": "pathStr",
+        "kind": "ordered"
+      },
+      {
+        "name": "msgStr",
+        "kind": "ordered",
+        "type": [
+          "char",
+          "string",
+          "scalar"
+        ]
+      }
+    ],
+    "outputs": [
+      {
+        "name": "obj"
+      }
+    ]
+  },
+  "brimfile.ValidationError.from_python": {
+    "inputs": [
+      {
+        "name": "pyErr",
+        "kind": "required"
+      }
+    ],
+    "outputs": [
+      {
+        "name": "obj"
+      }
+    ]
+  },
+  "brimfile.ValidationError.from_python_list": {
+    "inputs": [
+      {
+        "name": "pyList",
+        "kind": "required"
+      }
+    ],
+    "outputs": [
+      {
+        "name": "arr"
+      }
+    ]
+  },
+  "brimfile.ValidationLevel.from_python": {
+    "outputs": [
+      {
+        "name": "obj"
+      }
+    ]
+  },
+  "brimfile.ValidationType.from_python": {
+    "outputs": [
+      {
+        "name": "obj"
+      }
+    ]
+  }
+}

@@ -37,3 +37,7 @@
 % Local MATLAB/Simulink tool caches
 **/slprj
 **/.buildtool/
+
+% OS metadata files
+**/.DS_Store
+**/Thumbs.db

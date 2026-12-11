@@ -1,46 +1,101 @@
-name: Build MATLAB Toolbox
+name: Build and Test MATLAB Toolbox
 permissions:
   contents: read
 
 on:
   workflow_dispatch:
+  pull_request:
+    paths:
+      - 'MATLAB/**'
+      - 'src/**'
+      - 'scripts/generate_matlab_wrappers.py'
+      - 'pyproject.toml'
+      - '.github/workflows/matlab_toolbox.yml'
+  push:
+    branches: [ main ]
+    paths:
+      - 'MATLAB/**'
+      - 'src/**'
+      - 'scripts/generate_matlab_wrappers.py'
+      - '.github/workflows/matlab_toolbox.yml'
 
 jobs:
-  build-toolbox:
-    permissions:
-      contents: read
-    runs-on: windows-latest
+  check-wrapper-parity:
+    name: Check MATLAB Wrapper Generation & API Parity
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.11'
+      - run: pip install -e ".[remote-store,export-tiff]"
+      - run: python scripts/generate_matlab_wrappers.py --check
+
+  test-toolbox:
+    name: Test MATLAB Toolbox (${{ matrix.os }})
+    needs: check-wrapper-parity
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
     steps:
       - uses: actions/checkout@v6
 
       - name: Setup MATLAB
         uses: matlab-actions/setup-matlab@v2
         with:
-            release: R2025b
-            cache: true
+          release: R2025b
+          cache: true
 
-      - name: Build toolbox
-        uses: matlab-actions/run-command@v1
+      - name: Run code checks and toolbox tests
+        uses: matlab-actions/run-build@v2
+        with:
+          tasks: check test
+          startup-options: -sd MATLAB/brimfile
+
+  build-toolbox:
+    name: Package MATLAB Toolbox
+    needs: test-toolbox
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+
+      - name: Setup MATLAB
+        uses: matlab-actions/setup-matlab@v2
+        with:
+          release: R2025b
+          cache: true
+
+      - name: Package toolbox
+        uses: matlab-actions/run-command@v2
         with:
           command: |
-            projectFile = 'MATLAB/brimfile/brimfile.prj';
-            opts = matlab.addons.toolbox.ToolboxOptions(projectFile);
-            opts.OutputFile = 'brimfile.mltbx';
-            matlab.addons.toolbox.packageToolbox(opts);
+            cd('MATLAB/brimfile');
+            plan = buildfile;
+            refName = string(getenv('GITHUB_REF_NAME'));
+            tok = regexp(refName, '^v?(\d+\.\d+\.\d+)$', 'tokens', 'once');
+            outFile = string(fullfile(pwd, 'brimfile.mltbx'));
+            if ~isempty(tok)
+                res = run(plan, "package", {{"ToolboxVersion", string(tok{1}), "OutputFile", outFile}});
+            else
+                res = run(plan, "package", {{"OutputFile", outFile}});
+            end
+            assert(~res.Failed, 'Toolbox packaging failed.');
 
       - name: Upload artifact
         uses: actions/upload-artifact@v4
         with:
           name: brimfile_toolbox
-          path: brimfile.mltbx
-    
+          path: MATLAB/brimfile/brimfile.mltbx
+
   release:
     name: Create GitHub Release
+    if: github.event_name == 'workflow_dispatch'
     needs: build-toolbox
     runs-on: ubuntu-latest
     permissions:
       contents: write
-
     steps:
       - name: Download artifacts
         uses: actions/download-artifact@v5
@@ -52,6 +107,6 @@ jobs:
         with:
           files: toolbox/**/*
           tag_name: matlab_toolbox_${{ github.ref_name }}
-          name: Matlab ToolBox ${{ github.ref_name }}
+          name: Matlab Toolbox ${{ github.ref_name }}
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

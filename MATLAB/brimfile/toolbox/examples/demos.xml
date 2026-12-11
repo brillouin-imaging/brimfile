@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="utf-8"?>
+<demos>
+    <name>brimfile</name>
+    <type>toolbox</type>
+    <icon>HelpIcon.DEMOS</icon>
+    <description>Read, write, validate, and export Brillouin microscopy (brim) files from MATLAB.</description>
+
+    <demosection>
+        <label>Getting Started</label>
+        <demoitem>
+            <label>Getting Started with brimfile for MATLAB</label>
+            <type>M-file</type>
+            <source>GettingStarted</source>
+        </demoitem>
+    </demosection>
+
+    <demosection>
+        <label>Core Workflows</label>
+        <demoitem>
+            <label>Write, Read, Validate, and Export a Dense .brim.zarr File (File, Data, AnalysisResults)</label>
+            <type>M-file</type>
+            <source>example_write_and_read</source>
+        </demoitem>
+        <demoitem>
+            <label>Sparse Data, Calibration, and SinglePoint_VIPA Subtypes (Calibration, single_point_VIPA)</label>
+            <type>M-file</type>
+            <source>example_sparse_and_calibration</source>
+        </demoitem>
+        <demoitem>
+            <label>Read Remote Sample .brim.zarr Datasets from S3 over HTTPS (File, Data, AnalysisResults)</label>
+            <type>M-file</type>
+            <source>example_read_remote</source>
+        </demoitem>
+    </demosection>
+</demos>
