@@ -49,7 +49,7 @@ classdef (SharedTestFixtures = {BrimfilePythonFixture}) BrimfileToolboxTest < ma
                 PackageSpec=fx.PackageSpec, ...
                 Quiet=true);
 
-            testCase.verifyEqual(envInfo.Method, "uv");
+            testCase.verifyEqual(envInfo.Method, fx.EnvInfo.Method);
             testCase.verifyTrue(isfile(envInfo.Executable));
         end
 

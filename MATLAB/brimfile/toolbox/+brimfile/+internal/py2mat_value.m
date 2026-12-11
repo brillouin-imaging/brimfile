@@ -106,7 +106,7 @@ end
 % Zarr v3 often returns arrays with explicit endianness (e.g. '<f8'),
 % which MATLAB's typed ndarray converters reject unless cast via
 % astype(py.numpy.<native_type>). Materialize non-contiguous/read-only views.
-dtypeName = string(py.str(pyArr.dtype));
+dtypeName = string(pyArr.dtype.name);
 byteOrder = string(py.getattr(pyArr.dtype, "byteorder"));
 flags = pyArr.flags;
 needsNormalize = (byteOrder ~= "=" && byteOrder ~= "|") || ...

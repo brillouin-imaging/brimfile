@@ -20,7 +20,7 @@ arguments
 end
 
 pyMod = brimfile.internal.py_module_attr("brimfile.subtypes.single_point_VIPA");
-pyRaw = brimfile.internal.convert_int_array_map(rawdata);
+pyRaw = brimfile.internal.convert_int_array_map(rawdata, TargetNdims=3);
 pyMod.add_rawdata_calibration(calibration_group.PyObject, pyRaw, ...
     compression=options.compression.to_python());
 end

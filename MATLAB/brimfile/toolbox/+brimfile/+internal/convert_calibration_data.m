@@ -65,9 +65,6 @@ for k = 1:numel(fnames)
     val = s.(fnames{k});
     switch key
         case "spectra"
-            if isnumeric(val) && iscolumn(val)
-                val = val.';
-            end
             pyVal = brimfile.internal.mat2py_array(val, TargetNdims=2);
         case "shift"
             pyVal = brimfile.internal.mat2py_value(val);
