@@ -173,7 +173,7 @@ To speed up repeated local test runs, set `BRIMFILE_TEST_ENV_DIR` to an existing
 ### Continuous Integration (`.github/workflows/matlab_toolbox.yml`)
 1. **`check-wrapper-parity`** (Ubuntu, Python 3.11): installs `brimfile` and runs `python scripts/generate_matlab_wrappers.py --check`. Fails immediately if any Python API addition/change is missing from MATLAB or if generated files are stale.
 2. **`test-toolbox`** (Ubuntu, macOS, Windows — MATLAB R2025b): runs `buildtool check test`, verifying zero Code Analyzer issues, `validateFunctionSignaturesJSON`, all unit tests, and runnable examples across all three OS platforms.
-3. **`build-toolbox`** & **`release`**: packages `brimfile.mltbx` (stamping version from tag) and uploads the artifact/GitHub Release.
+3. **`build-toolbox`** & **`release`**: packages `brimfile.mltbx` and uploads the build artifact. On manual `workflow_dispatch` with a MATLAB toolbox `version` input (e.g., `0.2.0`, independent of the Python `brimfile` version), stamps `ToolboxVersion` inside `brimfile.mltbx` and creates a draft `MatlabToolbox_vX.Y.Z` GitHub Release with `brimfile.mltbx` attached.
 
 ---
 

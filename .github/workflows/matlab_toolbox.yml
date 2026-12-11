@@ -4,18 +4,20 @@ permissions:
 
 on:
   workflow_dispatch:
+    inputs:
+      version:
+        description: 'MATLAB toolbox version in major.minor.patch format (e.g. 0.2.0), independent of the brimfile version'
+        required: true
+        type: string
   pull_request:
     paths:
       - 'MATLAB/**'
-      - 'src/**'
       - 'scripts/generate_matlab_wrappers.py'
-      - 'pyproject.toml'
       - '.github/workflows/matlab_toolbox.yml'
   push:
     branches: [ main ]
     paths:
       - 'MATLAB/**'
-      - 'src/**'
       - 'scripts/generate_matlab_wrappers.py'
       - '.github/workflows/matlab_toolbox.yml'
 
@@ -23,7 +25,29 @@ jobs:
   check-wrapper-parity:
     name: Check MATLAB Wrapper Generation & API Parity
     runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.validate-version.outputs.version }}
+      tag_name: ${{ steps.validate-version.outputs.tag_name }}
     steps:
+      - name: Validate MATLAB toolbox version
+        id: validate-version
+        if: github.event_name == 'workflow_dispatch'
+        env:
+          INPUT_VERSION: ${{ inputs.version }}
+        shell: bash
+        run: |
+          raw="${INPUT_VERSION#"${INPUT_VERSION%%[![:space:]]*}"}"
+          raw="${raw%"${raw##*[![:space:]]}"}"
+          if [[ "$raw" =~ ^v?([0-9]{1,5}\.[0-9]{1,5}\.[0-9]{1,5})$ ]]; then
+            version="${BASH_REMATCH[1]}"
+            echo "version=${version}" >> "$GITHUB_OUTPUT"
+            echo "tag_name=MatlabToolbox_v${version}" >> "$GITHUB_OUTPUT"
+            echo "Validated MATLAB toolbox release version: ${version} (tag: MatlabToolbox_v${version})"
+          else
+            echo "::error::Invalid MATLAB toolbox version '${INPUT_VERSION}'. Expected major.minor.patch with numeric segments of fewer than 6 digits (e.g. 0.2.0 or v0.2.0)."
+            exit 1
+          fi
+
       - uses: actions/checkout@v6
       - uses: actions/setup-python@v6
         with:
@@ -56,7 +80,7 @@ jobs:
 
   build-toolbox:
     name: Package MATLAB Toolbox
-    needs: test-toolbox
+    needs: [check-wrapper-parity, test-toolbox]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v6
@@ -69,15 +93,23 @@ jobs:
 
       - name: Package toolbox
         uses: matlab-actions/run-command@v2
+        env:
+          TOOLBOX_VERSION: ${{ needs.check-wrapper-parity.outputs.version }}
         with:
           command: |
             cd('MATLAB/brimfile');
             plan = buildfile;
-            refName = string(getenv('GITHUB_REF_NAME'));
-            tok = regexp(refName, '^v?(\d+\.\d+\.\d+)$', 'tokens', 'once');
+            ver = strtrim(string(getenv('TOOLBOX_VERSION')));
+            if strlength(ver) == 0
+                refName = string(getenv('GITHUB_REF_NAME'));
+                tok = regexp(refName, '^(?:MatlabToolbox_)?v?(\d{1,5}\.\d{1,5}\.\d{1,5})$', 'tokens', 'once');
+                if ~isempty(tok)
+                    ver = string(tok{1});
+                end
+            end
             outFile = string(fullfile(pwd, 'brimfile.mltbx'));
-            if ~isempty(tok)
-                res = run(plan, "package", {{"ToolboxVersion", string(tok{1}), "OutputFile", outFile}});
+            if strlength(ver) > 0
+                res = run(plan, "package", {{"ToolboxVersion", ver, "OutputFile", outFile}});
             else
                 res = run(plan, "package", {{"OutputFile", outFile}});
             end
@@ -90,23 +122,47 @@ jobs:
           path: MATLAB/brimfile/brimfile.mltbx
 
   release:
-    name: Create GitHub Release
+    name: Create Draft GitHub Release
     if: github.event_name == 'workflow_dispatch'
-    needs: build-toolbox
+    needs: [check-wrapper-parity, build-toolbox]
     runs-on: ubuntu-latest
     permissions:
       contents: write
     steps:
-      - name: Download artifacts
+      - name: Download toolbox artifact
         uses: actions/download-artifact@v5
         with:
+          name: brimfile_toolbox
           path: ./toolbox
 
-      - name: Create Release
+      - name: Create Draft Release
+        id: gh-release
         uses: softprops/action-gh-release@v2
         with:
-          files: toolbox/**/*
-          tag_name: matlab_toolbox_${{ github.ref_name }}
-          name: Matlab Toolbox ${{ github.ref_name }}
+          files: toolbox/brimfile.mltbx
+          fail_on_unmatched_files: true
+          tag_name: ${{ needs.check-wrapper-parity.outputs.tag_name }}
+          target_commitish: ${{ github.sha }}
+          name: MATLAB Toolbox v${{ needs.check-wrapper-parity.outputs.version }}
+          draft: true
+          prerelease: false
+          generate_release_notes: true
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Print release summary
+        env:
+          TAG_NAME: ${{ needs.check-wrapper-parity.outputs.tag_name }}
+          VERSION: ${{ needs.check-wrapper-parity.outputs.version }}
+          RELEASE_URL: ${{ steps.gh-release.outputs.url }}
+        shell: bash
+        run: |
+          {
+            echo "### Draft GitHub Release Created"
+            echo ""
+            echo "- **Tag:** \`${TAG_NAME}\`"
+            echo "- **Toolbox version (\`brimfile.mltbx\`):** \`${VERSION}\`"
+            echo "- **Draft release:** ${RELEASE_URL}"
+            echo ""
+            echo "Review/edit the release notes and click **Publish release** on GitHub. You can download the attached \`brimfile.mltbx\` to upload to MATLAB File Exchange."
+          } >> "$GITHUB_STEP_SUMMARY"
