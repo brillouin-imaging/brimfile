@@ -314,12 +314,7 @@ classdef Data < brimfile.internal.PyWrapper
                 options.fit_model = []
             end
 
-            isSparse = logical(py.getattr(obj.PyObject, "_sparse"));
-            if isSparse
-                expectedNdims = 1;
-            else
-                expectedNdims = 3;
-            end
+            expectedNdims = brimfile.internal.infer_psd_nonspectral_ndims(obj.PyObject);
 
             pyAS = brimfile.internal.convert_analysis_payload( ...
                 data_AntiStokes, expectedNdims);

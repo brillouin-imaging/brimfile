@@ -70,7 +70,7 @@ classdef AnalysisResults < brimfile.internal.PyWrapper
                 options.fit_model = []
             end
 
-            expectedNdims = inferNonSpectralNdims(obj.PyObject);
+            expectedNdims = brimfile.internal.infer_psd_nonspectral_ndims(obj.PyObject);
             pyAS = brimfile.internal.convert_analysis_payload( ...
                 data_AntiStokes, expectedNdims);
             pyS = brimfile.internal.convert_analysis_payload( ...
@@ -283,18 +283,4 @@ classdef AnalysisResults < brimfile.internal.PyWrapper
             end
         end
     end
-end
-
-function nd = inferNonSpectralNdims(pyAr)
-%inferNonSpectralNdims - Determine expected array rank for analysis datasets
-nd = NaN;
-try
-    isSparse = logical(py.getattr(pyAr, "_sparse"));
-    if isSparse
-        nd = 1;
-    else
-        nd = 3;
-    end
-catch
-end
 end

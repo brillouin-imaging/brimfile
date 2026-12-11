@@ -476,11 +476,7 @@
       },
       {
         "name": "rawdata",
-        "kind": "required",
-        "type": [
-          "numeric",
-          "real"
-        ]
+        "kind": "required"
       },
       {
         "name": "compression",
@@ -489,6 +485,10 @@
           "scalar",
           "brimfile.Compression"
         ]
+      },
+      {
+        "name": "shape",
+        "kind": "namevalue"
       }
     ]
   },

@@ -42,6 +42,29 @@ classdef (SharedTestFixtures = {BrimfilePythonFixture}) BrimfileToolboxTest < ma
             testCase.verifyGreaterThan(strlength(ver), 0);
         end
 
+        function testInitInvalidatesCacheAfterHostReplacement(testCase)
+            mod1 = brimfile.init();
+            ver1 = string(py.getattr(mod1, "__version__"));
+            testCase.verifyGreaterThan(strlength(ver1), 0);
+
+            % Simulate setup terminating the worker and importing brimfile
+            % in a fresh host (leaving pyenv.Status == "Loaded")
+            terminate(pyenv);
+            brimfile.internal.py_host_generation(true);
+            py.importlib.import_module("brimfile");
+
+            mod2 = brimfile.init();
+            testCase.verifyEqual(string(py.getattr(mod2, "__version__")), ver1);
+
+            % Also verify PID change alone invalidates the cache even when
+            % the host was replaced outside brimfile.setup
+            terminate(pyenv);
+            py.importlib.import_module("brimfile");
+
+            mod3 = brimfile.init();
+            testCase.verifyEqual(string(py.getattr(mod3, "__version__")), ver1);
+        end
+
         function testSetupFastPathReuse(testCase)
             fx = testCase.getEnvFixture();
             envInfo = brimfile.setup( ...
@@ -81,6 +104,23 @@ classdef (SharedTestFixtures = {BrimfilePythonFixture}) BrimfileToolboxTest < ma
             matArr = brimfile.py2mat(pyArr);
             testCase.verifyClass(matArr, "single");
             testCase.verifyEqual(matArr, single([1.5, 2.5]), AbsTol=single(1e-6));
+
+            % Non-native-endian integer and float arrays preserve exact dtype & precision
+            bigInt = int64(9007199254740993);
+            pyBeI64 = py.numpy.array(py.list({py.int(bigInt)}), dtype=">i8");
+            matBeI64 = brimfile.py2mat(pyBeI64);
+            testCase.verifyClass(matBeI64, "int64");
+            testCase.verifyEqual(matBeI64, bigInt);
+
+            pyBeU64 = py.numpy.array(py.list({py.int(uint64(9007199254740995))}), dtype=">u8");
+            matBeU64 = brimfile.py2mat(pyBeU64);
+            testCase.verifyClass(matBeU64, "uint64");
+            testCase.verifyEqual(matBeU64, uint64(9007199254740995));
+
+            pyBeF32 = py.numpy.array(py.list({1.25, 2.5}), dtype=">f4");
+            matBeF32 = brimfile.py2mat(pyBeF32);
+            testCase.verifyClass(matBeF32, "single");
+            testCase.verifyEqual(matBeF32, single([1.25, 2.5]), AbsTol=single(1e-6));
 
             pyDict = py.dict(a=int32(1), b="text");
             s = brimfile.py2mat(pyDict);

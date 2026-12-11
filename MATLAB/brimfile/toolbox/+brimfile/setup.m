@@ -686,12 +686,14 @@ if ~quiet && pe.ExecutionMode ~= "OutOfProcess"
 end
 
 pe = pyenv(Version=pythonExe, ExecutionMode="OutOfProcess");
+brimfile.internal.py_host_generation(true);
 end
 
 function releaseLoadedPyEnv(pe, forceSwitch, actionDesc)
 if pe.ExecutionMode == "OutOfProcess"
     if forceSwitch
         terminate(pyenv);
+        brimfile.internal.py_host_generation(true);
         return
     end
     isInteractive = ~batchStartupOptionUsed && usejava("desktop");
@@ -701,6 +703,7 @@ if pe.ExecutionMode == "OutOfProcess"
         reply = strtrim(string(input("Terminate the current Python session and continue? [y/N]: ", "s")));
         if strcmpi(reply, "y") || strcmpi(reply, "yes")
             terminate(pyenv);
+            brimfile.internal.py_host_generation(true);
             return
         end
         error("brimfile:SwitchCancelled", ...
