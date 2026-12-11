@@ -1077,7 +1077,13 @@ quoted = strings(size(args));
 for k = 1:numel(args)
     arg = string(args(k));
     if ispc
-        arg = replace(arg, """", "\""");
+        % Escape backslashes before quotes and trailing backslashes per
+        % Windows CommandLineToArgvW rules. Do NOT wrap the full command in
+        % an extra pair of outer quotes: MATLAB's system() already passes
+        % the command through cmd.exe /c with its own outer quoting, so an
+        % extra pair produces ""exe"..." and triggers Win32 error 123.
+        arg = regexprep(arg, '(\\*)"', '$1$1\\"');
+        arg = regexprep(arg, '(\\+)$', '$1$1');
         quoted(k) = """" + arg + """";
     else
         arg = replace(arg, "'", "'""'""'");
@@ -1085,11 +1091,6 @@ for k = 1:numel(args)
     end
 end
 cmd = strjoin(quoted, " ");
-if ispc
-    % cmd.exe /c strips leading & trailing quotes when more than two quotes
-    % are present; wrapping with an outer pair preserves all argument quotes.
-    cmd = """" + cmd + """";
-end
 
 [status, out] = system(char(cmd));
 end
