@@ -17,14 +17,15 @@ import brimfile as brim
 
 
 class _S3ListingCORSRequestHandler(http.server.SimpleHTTPRequestHandler):
-    """Static file server with CORS headers that also emulates just enough of
-    the S3 ListObjectsV2 ("list-type=2") API for `zarr_file.js`'s URL-based
-    (S3) store listing to work against a plain local directory, since a real
-    S3 bucket isn't available in tests.
+    """Static file server with CORS headers that emulates S3 ListObjectsV2
+    ("list-type=2"), HTTP HEAD, and HTTP Range requests against a local
+    directory, since a real S3 bucket isn't available in tests.
     """
 
     def end_headers(self):
         self.send_header('Access-Control-Allow-Origin', '*')
+        self.send_header('Access-Control-Allow-Headers', 'Range')
+        self.send_header('Access-Control-Expose-Headers', 'Content-Length, Content-Range')
         super().end_headers()
 
     def log_message(self, format, *args):
@@ -34,29 +35,109 @@ class _S3ListingCORSRequestHandler(http.server.SimpleHTTPRequestHandler):
         parsed = urllib.parse.urlparse(self.path)
         query = urllib.parse.parse_qs(parsed.query)
         if 'list-type' in query:
-            prefix = query.get('prefix', [''])[0]
-            prefix = prefix.lstrip('/')
-            self._serve_list_objects_v2(os.path.join(parsed.path.lstrip('/'), prefix))
+            bucket = parsed.path.lstrip('/')
+            prefix = query.get('prefix', [''])[0].lstrip('/')
+            delimiter = query.get('delimiter', [None])[0]
+            self._serve_list_objects_v2(bucket, prefix, delimiter=delimiter)
             return
+
+        range_header = self.headers.get('Range')
+        if range_header and range_header.startswith('bytes='):
+            self._serve_range_get(range_header)
+            return
+
         super().do_GET()
 
-    def _serve_list_objects_v2(self, prefix: str):
-        prefix = prefix.rstrip('/')
+    def _serve_range_get(self, range_header: str):
+        path = self.translate_path(self.path)
+        if not os.path.isfile(path):
+            self.send_error(404, 'File not found')
+            return
+        file_size = os.path.getsize(path)
+        spec = range_header[len('bytes='):].strip()
+        start_str, _, end_str = spec.partition('-')
+        if start_str == '':
+            # Suffix range: bytes=-N
+            suffix = int(end_str)
+            if suffix <= 0 or file_size == 0:
+                self.send_response(416)
+                self.send_header('Content-Range', f'bytes */{file_size}')
+                self.end_headers()
+                return
+            start = max(0, file_size - suffix)
+            end = file_size - 1
+        else:
+            start = int(start_str)
+            end = int(end_str) if end_str else file_size - 1
+            if start >= file_size or start > end:
+                self.send_response(416)
+                self.send_header('Content-Range', f'bytes */{file_size}')
+                self.end_headers()
+                return
+            end = min(end, file_size - 1)
+
+        length = end - start + 1
+        with open(path, 'rb') as f:
+            f.seek(start)
+            data = f.read(length)
+        self.send_response(206)
+        self.send_header('Content-Type', self.guess_type(path))
+        self.send_header('Content-Range', f'bytes {start}-{end}/{file_size}')
+        self.send_header('Content-Length', str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+
+    def _serve_list_objects_v2(
+        self, bucket: str, prefix: str, *, delimiter: str | None = '/'
+    ):
+        from xml.sax.saxutils import escape
+
         root = os.path.normpath(self.directory)
-        target_dir = os.path.normpath(os.path.join(root, prefix))
-        prefixes = []
-        # guard against the request prefix escaping the served directory
-        if (target_dir == root or target_dir.startswith(root + os.sep)) and os.path.isdir(target_dir):
-            for name in sorted(os.listdir(target_dir)):
-                if os.path.isdir(os.path.join(target_dir, name)):
-                    key = f"{prefix}/{name}/" if prefix else f"{name}/"
-                    prefixes.append(key)
+        bucket_dir = os.path.normpath(os.path.join(root, bucket)) if bucket else root
+        contents_xml_parts: list[str] = []
+        prefixes: list[str] = []
+
+        if bucket_dir == root or bucket_dir.startswith(root + os.sep):
+            if os.path.isdir(bucket_dir):
+                all_keys: list[tuple[str, int]] = []
+                for dirpath, dirnames, filenames in os.walk(bucket_dir):
+                    dirnames.sort()
+                    for fn in sorted(filenames):
+                        full = os.path.join(dirpath, fn)
+                        rel = os.path.relpath(full, bucket_dir).replace(os.sep, '/')
+                        if rel.startswith(prefix):
+                            all_keys.append((rel, os.path.getsize(full)))
+
+                if delimiter:
+                    seen_prefixes: set[str] = set()
+                    for rel, size in all_keys:
+                        rest = rel[len(prefix):]
+                        if delimiter in rest:
+                            cp = prefix + rest.split(delimiter, 1)[0] + delimiter
+                            if cp not in seen_prefixes:
+                                seen_prefixes.add(cp)
+                                prefixes.append(cp)
+                        else:
+                            contents_xml_parts.append(
+                                f'<Contents><Key>{escape(rel)}</Key><Size>{size}</Size></Contents>'
+                            )
+                else:
+                    for rel, size in all_keys:
+                        contents_xml_parts.append(
+                            f'<Contents><Key>{escape(rel)}</Key><Size>{size}</Size></Contents>'
+                        )
+
+        contents_xml = ''.join(contents_xml_parts)
         common_prefixes_xml = ''.join(
-            f"<CommonPrefixes><Prefix>{p}</Prefix></CommonPrefixes>" for p in prefixes
+            f'<CommonPrefixes><Prefix>{escape(p)}</Prefix></CommonPrefixes>'
+            for p in prefixes
         )
         xml = (
             '<?xml version="1.0" encoding="UTF-8"?>'
-            f"<ListBucketResult>{common_prefixes_xml}</ListBucketResult>"
+            f'<ListBucketResult xmlns="http://s3.amazonaws.com/doc/2006-03-01/">'
+            f'<IsTruncated>false</IsTruncated>'
+            f'{contents_xml}{common_prefixes_xml}'
+            f'</ListBucketResult>'
         )
         body = xml.encode('utf-8')
         self.send_response(200)
