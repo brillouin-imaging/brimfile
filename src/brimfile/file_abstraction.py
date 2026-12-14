@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import os
 import sys
 import warnings
 from abc import ABC, abstractmethod
@@ -891,8 +892,12 @@ else:
     import importlib.util
 
     import zarr
+    import zarr.abc.store
     import zarr.api.asynchronous as zarr_async
     import zarr.codecs
+
+    from ._stores import AnonymousS3Store, _LazyZipStore, _parse_storage_url
+
     def sync(coro: Coroutine[Any, Any, _T]) -> _T:
         """"
         Synchronously run an asynchronous coroutine.
@@ -903,125 +908,131 @@ else:
     # used by _async_getitem
     _ZarrAsyncArray = zarr.AsyncArray
     _ZarrArray = zarr.Array
-    
-    def _parse_storage_url(url: str) -> dict[str, str]:
-        from urllib.parse import urlparse
 
-        parsed = urlparse(url)
-        scheme = parsed.scheme
-        netloc = parsed.netloc
-        path = parsed.path.lstrip('/')
+    def _create_store(
+        filename: str,
+        mode: Literal['r', 'r+', 'a', 'w', 'w-'],
+        store_type: StoreType,
+    ) -> tuple[Store, str]:
+        """Resolve a path or URL and ``StoreType`` into a concrete Zarr ``Store``."""
+        st = StoreType
 
-        # Case 1: Amazon S3 (virtual-hosted-style or path-style)
-        if netloc == "amazonaws.com" or netloc.endswith(".amazonaws.com"):
-            parts = netloc.split('.')
-            if parts[0] != 's3':  # virtual-hosted-style
-                bucket = parts[0]
-                endpoint = '.'.join(parts[1:])
-                object_path = path
-            else:  # path-style
-                path_parts = path.split('/', 1)
-                bucket = path_parts[0]
-                endpoint = netloc
-                object_path = path_parts[1] if len(path_parts) > 1 else ''
-        # Case 2: Google Cloud Storage
-        elif netloc == "storage.googleapis.com" or netloc.endswith(".storage.googleapis.com"):
-            if netloc == "storage.googleapis.com":
-                # path-style: https://storage.googleapis.com/bucket-name/object
-                path_parts = path.split('/', 1)
-                bucket = path_parts[0]
-                endpoint = netloc
-                object_path = path_parts[1] if len(path_parts) > 1 else ''
+        if store_type == st.ZIP:
+            if not filename.endswith('.zip') and (
+                mode in ('w', 'w-') or not os.path.isfile(filename)
+            ):
+                filename += '.zip'
+        elif store_type == st.ZARR:
+            if not filename.endswith('.zarr') and (
+                mode in ('w', 'w-') or not os.path.isdir(filename)
+            ):
+                filename += '.zarr'
+        elif store_type == st.AUTO:
+            if filename.startswith('http') or filename.startswith('s3'):
+                store_type = st.S3
+            elif filename.endswith('.zip'):
+                store_type = st.ZIP
+            elif filename.endswith('.zarr'):
+                store_type = st.ZARR
             else:
-                # virtual-hosted-style: https://bucket-name.storage.googleapis.com/object
-                bucket = netloc.split('.')[0]
-                endpoint = '.'.join(netloc.split('.')[1:])
-                object_path = path
-        # Case 3: Custom endpoint or S3-compatible storage (MinIO, etc.)
-        else:
-            path_parts = path.split('/', 1)
-            bucket = path_parts[0]
-            endpoint = netloc
-            object_path = path_parts[1] if len(path_parts) > 1 else ''
+                raise ValueError(
+                    "When using 'auto' store_type, the filename must end with '.zip' or '.zarr' or start with 'http' or 's3'."
+                )
 
-        return {
-            'protocol': scheme,
-            'bucket': bucket,
-            'endpoint': endpoint,
-            'object_path': object_path
-        }
-    
+        store: Store
+        match store_type:
+            case st.ZIP:
+                mode_zip: Literal['r', 'w', 'a', 'x']
+                if mode == 'w-':
+                    mode_zip = 'x'
+                elif mode == 'r+':
+                    mode_zip = 'a'
+                else:
+                    mode_zip = mode
+                # the cast is needed to fix a bug in zarr (which should be solved after https://github.com/zarr-developers/zarr-python/commit/a429d16429888aa2b9f2ca3b8adfa8c4781d6036 is released)
+                store = _LazyZipStore(
+                    filename, mode=cast("Literal['r', 'w', 'a']", mode_zip)
+                )
+            case st.ZARR:
+                # TODO: Add support for the other modes
+                store = zarr.storage.LocalStore(filename, read_only=(mode == 'r'))
+            case st.S3:
+                is_wasm = sys.platform == 'emscripten' or 'pyodide' in sys.modules
+                has_s3fs = (
+                    not is_wasm
+                    and importlib.util.find_spec('fsspec') is not None
+                    and importlib.util.find_spec('s3fs') is not None
+                )
+                if has_s3fs:
+                    import fsspec
+
+                    parsed_url = _parse_storage_url(filename)
+                    fs = fsspec.filesystem(
+                        's3',
+                        anon=True,
+                        asynchronous=True,
+                        client_kwargs={
+                            'endpoint_url': f"{parsed_url['protocol']}://{parsed_url['endpoint']}"
+                        },
+                    )
+                    store = zarr.storage.FsspecStore(
+                        fs,
+                        path=f"{parsed_url['bucket']}/{parsed_url['object_path']}",
+                        read_only=(mode == 'r'),
+                    )
+                else:
+                    if not is_wasm:
+                        warnings.warn(
+                            "s3fs is not installed; falling back to AnonymousS3Store. "
+                            "Install 'brimfile[remote-store]' (s3fs) for better performance "
+                            "when working with S3 objects.",
+                            UserWarning,
+                            stacklevel=3,
+                        )
+                    if mode != 'r':
+                        raise ValueError(
+                            "S3 storage via AnonymousS3Store only supports read-only mode ('r')."
+                        )
+                    store = AnonymousS3Store(filename)
+            case _:
+                raise ValueError(
+                    f"Unsupported store type '{store_type}'. Supported types are 'zip', 'zarr', and 'remote'."
+                )
+        return store, filename
 
     class _zarrFile (FileAbstraction):
-        def __init__(self, filename: str, mode: Literal['r', 'r+', 'a', 'w', 'w-'] = 'r',
+        def __init__(self, filename: str | os.PathLike[str] | Store, mode: Literal['r', 'r+', 'a', 'w', 'w-'] = 'r',
                      store_type: StoreType = StoreType.AUTO, *, version: Version = None) -> None:
             """
             Initialize the Zarr file.
 
             Args:
-                filename (str): Path to the Zarr file.
+                filename: Path/URL to the Zarr file, or an existing ``zarr.abc.store.Store`` instance.
                 mode: {'r', 'r+', 'a', 'w', 'w-'} the mode for opening the file (default is 'r' for read-only).
                         'r' means read only (must exist); 'r+' means read/write (must exist);
                         'a' means read/write (create if doesn't exist); 'w' means create (overwrite if exists); 'w-' means create (fail if exists).
-                store_type (str): Type of the store to use. Default is 'AUTO'.
+                store_type (StoreType): Type of the store to use (ignored when a ``Store`` instance is passed). Default is 'AUTO'.
                 version (Version): Version of the file format to use. Default is None.
             """
-            st = StoreType
-
-            if store_type == st.ZIP:
-                if not filename.endswith('.zip'):
-                    filename += '.zip'
-            elif store_type == st.ZARR:
-                if not filename.endswith('.zarr'):
-                    filename += '.zarr'
-            elif store_type == st.AUTO:
-                if filename.startswith('http') or filename.startswith('s3'):
-                    store_type = st.S3
-                elif filename.endswith('.zip'):
-                    store_type = st.ZIP
-                elif filename.endswith('.zarr'):
-                    store_type = st.ZARR
-                else:
-                    raise ValueError(
-                        "When using 'auto' store_type, the filename must end with '.zip' or '.zarr' or start with 'http' or 's3'.")
-
             if mode not in ['r', 'r+', 'a', 'w', 'w-']:
                 raise ValueError(
                     f"Invalid mode '{mode}'. Supported modes are 'r', 'r+', 'a', 'w', and 'w-'.")
 
-            store: Store
-            match store_type:
-                case st.ZIP:
-                    mode_zip: Literal['r', 'w', 'a', 'x']
-                    if mode == 'w-':
-                        mode_zip = 'x'
-                    elif mode == 'r+':
-                        mode_zip = 'a'
-                    else:
-                        mode_zip = mode
-                    # the cast is needed to fix a bug in zarr (which should be solved after https://github.com/zarr-developers/zarr-python/commit/a429d16429888aa2b9f2ca3b8adfa8c4781d6036 is released)
-                    store = zarr.storage.ZipStore(filename, mode=cast("Literal['r', 'w', 'a']" ,mode_zip))
-                case st.ZARR:
-                    # TODO: Add support for the other modes
-                    store = zarr.storage.LocalStore(filename, read_only=(mode == 'r'))
-                case st.S3:
-                    if importlib.util.find_spec('fsspec') is None:
-                        raise ModuleNotFoundError(
-                            "The fsspec module is required for using S3 storage")
-                    import fsspec
-                    parsed_url = _parse_storage_url(filename)                           
+            if isinstance(filename, zarr.abc.store.Store):
+                if store_type != StoreType.AUTO:
+                    warnings.warn(
+                        "'store_type' is ignored when a zarr Store instance is provided.",
+                        UserWarning,
+                        stacklevel=2,
+                    )
+                store = filename
+                filename_str = str(store)
+            else:
+                store, filename_str = _create_store(os.fspath(filename), mode, store_type)
 
-                    fs = fsspec.filesystem('s3', anon=True, asynchronous=True,
-                                        client_kwargs={'endpoint_url': f"{parsed_url['protocol']}://{parsed_url['endpoint']}"})
-
-                    store = zarr.storage.FsspecStore(fs, path = f"{parsed_url['bucket']}/{parsed_url['object_path']}",
-                                                    read_only=(mode == 'r'))
-                case _:
-                    raise ValueError(
-                        f"Unsupported store type '{store_type}'. Supported types are 'zip', 'zarr', and 'remote'.")
-            self._root = sync(zarr_async.open_group(store=store, mode=mode))
+            self._root = sync(zarr_async.open_group(store=store, mode=mode, zarr_format=3))
             self._store = store
-            self.filename = filename
+            self.filename = filename_str
             self.version = version
 
         # -------------------- Attribute Management --------------------
