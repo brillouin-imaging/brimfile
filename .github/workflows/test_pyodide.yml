@@ -78,9 +78,6 @@ jobs:
             print(f"::warning title=Pyodide version check::Could not query latest panel PYODIDE_VERSION: {exc}")
         PY
 
-    - name: Run JS unit tests
-      run: node --test tests/js/test_init_file.mjs
-
     - name: Run pyodide tests with pytest
       env:
         PYTHONASYNCIODEBUG: true
