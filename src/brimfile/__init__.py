@@ -37,7 +37,9 @@ you can install the optional dependencies with:
 pip install "brimfile[export-tiff]"
 ```
 
-For accessing remote data (i.e. S3 buckets), you need `remote-store`:
+For optimal performance when accessing remote data (i.e. S3 buckets) on desktop Python,
+we recommend installing `remote-store` (otherwise brimfile falls back to its built-in
+anonymous HTTP S3 store):
 
 ```bash
 pip install "brimfile[remote-store]"
@@ -82,8 +84,8 @@ f.close()
 
 ## Store types
 
-Currently brimfile supports zip, zarr and S3 buckets as a store.
-When opening or creating a file, the storage can be selected by using the brimfile.file_abstraction.StoreType enum; zip and zarr can be used both for reading and writing while S3 only for reading.
+Currently brimfile supports zip, zarr and S3 buckets as a store, as well as any custom `zarr.abc.store.Store` instance passed directly to `File`.
+When opening or creating a file from a path or URL, the storage can be selected by using the brimfile.file_abstraction.StoreType enum; zip and zarr can be used both for reading and writing while S3 only for reading.
 
 Although it is possible to write directly to zip, this will create duplicated entries in the archive (see [GitHub issue](https://github.com/zarr-developers/zarr-python/issues/1695)).
 

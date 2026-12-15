@@ -31,12 +31,12 @@ classifiers = [
 ]
 keywords = ["Brillouin microscopy"]
 dependencies = [
-  "zarr >= 3.1.1; sys_platform != 'emscripten'",  # not on pyodide
+  "zarr >= 3.1.1",
   "numpy"
 ]
 
 [project.optional-dependencies]
-remote-store = ["zarr[remote]>=3.1.1; sys_platform != 'emscripten'", "s3fs"]
+remote-store = ["zarr[remote]>=3.1.1; sys_platform != 'emscripten'", "s3fs; sys_platform != 'emscripten'"]
 export-tiff = ["tifffile"]
 converter = ["h5py"]
 
@@ -47,7 +47,7 @@ Issues = "https://github.com/brillouin-imaging/brimfile/issues"
 
 [tool.pytest.ini_options]
 markers = [
-    "pyodide: tests that run the pyodide `_zarrFile` implementation inside a real pyodide runtime via Node.js (requires Node/npm and `tests/js/node_modules`, see tests/README.md).",
+    "pyodide: tests that run brimfile inside a real pyodide runtime via Node.js (requires Node/npm and `tests/js/node_modules`, see tests/README.md).",
 ]
 
 [tool.mypy]
@@ -60,8 +60,6 @@ warn_unused_configs = true
 
 # Third-party packages that do not ship type information or that are optional
 # (not necessarily installed when running mypy).
-# N.B. the pyodide-specific code in `file_abstraction.py` is skipped by mypy,
-# so `pyodide` and `js` don't need to be listed here.
 [[tool.mypy.overrides]]
 module = [
     "h5py",
