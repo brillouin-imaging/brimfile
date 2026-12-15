@@ -4,11 +4,10 @@ import asyncio
 import importlib.util
 import sys
 import urllib.error
-import urllib.parse
 import urllib.request
 import xml.etree.ElementTree as ET
 from typing import TYPE_CHECKING, Any, Literal
-from urllib.parse import quote, urlencode, urlparse
+from urllib.parse import quote, unquote, urlencode, urlparse
 
 import zarr.abc.store
 import zarr.core.sync
@@ -32,12 +31,33 @@ _ResolvedHttpBackend = Literal["pyfetch", "httpx", "aiohttp", "urllib"]
 _RETRYABLE_STATUS_CODES = frozenset({429, 500, 502, 503, 504})
 
 
+def _split_aws_virtual_host(netloc: str) -> tuple[str, str] | None:
+    """If ``netloc`` is an AWS S3 virtual-hosted endpoint, return ``(bucket, endpoint)``.
+
+    Returns ``None`` for path-style AWS S3 endpoints such as ``s3.amazonaws.com``,
+    ``s3.<region>.amazonaws.com``, and legacy ``s3-<region>.amazonaws.com``.
+    """
+    host = netloc.split(":", 1)[0].lower()
+    parts = host.split(".")
+    if len(parts) < 3 or parts[-2:] != ["amazonaws", "com"]:
+        return None
+    service_labels = parts[:-2]
+    for idx in range(len(service_labels) - 1, -1, -1):
+        label = service_labels[idx]
+        if label == "s3" or label.startswith("s3-"):
+            if idx == 0:
+                return None
+            orig_parts = netloc.split(".")
+            return ".".join(orig_parts[:idx]), ".".join(orig_parts[idx:])
+    return None
+
+
 def _parse_storage_url(url: str) -> dict[str, str]:
     """Parse an S3 or S3-compatible HTTP(S) URL into protocol, bucket, endpoint, and object path."""
     parsed = urlparse(url)
     scheme = parsed.scheme
     netloc = parsed.netloc
-    path = parsed.path.lstrip("/")
+    raw_path = parsed.path.lstrip("/")
 
     # Case 0: Native s3://bucket/object_path URL
     if scheme == "s3":
@@ -45,15 +65,16 @@ def _parse_storage_url(url: str) -> dict[str, str]:
             "protocol": "https",
             "bucket": netloc,
             "endpoint": "s3.amazonaws.com",
-            "object_path": path,
+            "object_path": raw_path,
         }
+
+    path = unquote(raw_path)
 
     # Case 1: Amazon S3 (virtual-hosted-style or path-style)
     if netloc == "amazonaws.com" or netloc.endswith(".amazonaws.com"):
-        parts = netloc.split(".")
-        if parts[0] != "s3" and not parts[0].startswith("s3-"):  # virtual-hosted-style
-            bucket = parts[0]
-            endpoint = ".".join(parts[1:])
+        vh = _split_aws_virtual_host(netloc)
+        if vh is not None:  # virtual-hosted-style
+            bucket, endpoint = vh
             object_path = path
         else:  # path-style
             path_parts = path.split("/", 1)
@@ -100,32 +121,34 @@ def _resolve_s3_http_endpoints(url: str) -> tuple[str, str, str]:
         root_prefix = path.strip("/")
         bucket_list_url = f"https://{bucket}.s3.amazonaws.com"
     elif netloc == "amazonaws.com" or netloc.endswith(".amazonaws.com"):
-        parts = netloc.split(".")
-        if parts[0] != "s3" and not parts[0].startswith("s3-"):
+        if _split_aws_virtual_host(netloc) is not None:
             bucket_list_url = f"{scheme}://{netloc}"
-            root_prefix = path.strip("/")
+            root_prefix = unquote(path.strip("/"))
         else:
             path_parts = path.split("/", 1)
             bucket = path_parts[0]
             bucket_list_url = f"{scheme}://{netloc}/{bucket}"
-            root_prefix = (path_parts[1] if len(path_parts) > 1 else "").strip("/")
+            root_prefix = unquote((path_parts[1] if len(path_parts) > 1 else "").strip("/"))
     elif netloc == "storage.googleapis.com" or netloc.endswith(".storage.googleapis.com"):
         if netloc == "storage.googleapis.com":
             path_parts = path.split("/", 1)
             bucket = path_parts[0]
             bucket_list_url = f"{scheme}://{netloc}/{bucket}"
-            root_prefix = (path_parts[1] if len(path_parts) > 1 else "").strip("/")
+            root_prefix = unquote((path_parts[1] if len(path_parts) > 1 else "").strip("/"))
         else:
             bucket_list_url = f"{scheme}://{netloc}"
-            root_prefix = path.strip("/")
+            root_prefix = unquote(path.strip("/"))
     else:
         path_parts = path.split("/", 1)
         bucket = path_parts[0]
         bucket_list_url = f"{scheme}://{netloc}/{bucket}"
-        root_prefix = (path_parts[1] if len(path_parts) > 1 else "").strip("/")
+        root_prefix = unquote((path_parts[1] if len(path_parts) > 1 else "").strip("/"))
 
+    encoded_root_prefix = quote(root_prefix, safe="/-_.~")
     object_base_url = (
-        f"{bucket_list_url}/{root_prefix}" if root_prefix else bucket_list_url
+        f"{bucket_list_url}/{encoded_root_prefix}"
+        if encoded_root_prefix
+        else bucket_list_url
     )
     return object_base_url, bucket_list_url, root_prefix
 
@@ -369,10 +392,11 @@ class AnonymousS3Store(Store):
             kwargs: dict[str, Any] = {"method": method}
             if req_headers:
                 kwargs["headers"] = req_headers
-            resp = await pyfetch(url, **kwargs)
-            status = int(resp.status)
-            resp_headers = {str(k).lower(): str(v) for k, v in resp.headers.items()}
-            body = b"" if method == "HEAD" else bytes(await resp.bytes())
+            async with asyncio.timeout(self._timeout):
+                resp = await pyfetch(url, **kwargs)
+                status = int(resp.status)
+                resp_headers = {str(k).lower(): str(v) for k, v in resp.headers.items()}
+                body = b"" if method == "HEAD" else bytes(await resp.bytes())
             return status, resp_headers, body
 
         if self._backend == "httpx":
@@ -425,19 +449,19 @@ class AnonymousS3Store(Store):
         url: str,
         headers: dict[str, str] | None = None,
     ) -> tuple[int, dict[str, str], bytes]:
-        last_exc: Exception | None = None
         current_url = url
         region_redirected = False
+        attempt = 0
 
-        for attempt in range(self._max_retries + 1):
+        while True:
             try:
                 status, resp_headers, body = await self._raw_request(
                     method, current_url, headers=headers
                 )
-            except Exception as exc:
-                last_exc = exc
+            except Exception:
                 if attempt < self._max_retries:
                     await asyncio.sleep(self._retry_backoff * (2**attempt))
+                    attempt += 1
                     continue
                 raise
 
@@ -463,12 +487,10 @@ class AnonymousS3Store(Store):
 
             if status in _RETRYABLE_STATUS_CODES and attempt < self._max_retries:
                 await asyncio.sleep(self._retry_backoff * (2**attempt))
+                attempt += 1
                 continue
 
             return status, resp_headers, body
-
-        assert last_exc is not None
-        raise last_exc
 
     async def get(
         self,
@@ -561,7 +583,7 @@ class AnonymousS3Store(Store):
             if continuation_token is not None:
                 params["continuation-token"] = continuation_token
 
-            list_url = f"{self._bucket_list_url}?{urlencode(params)}"
+            list_url = f"{self._bucket_list_url}?{urlencode(params, quote_via=quote)}"
             status, _, body = await self._request("GET", list_url)
             if status == 404:
                 return [], []

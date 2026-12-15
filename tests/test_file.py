@@ -250,6 +250,9 @@ class TestStoreTypes:
         f.close()
 
         reopened = brim.File(store, mode="r")
+        assert reopened.is_read_only() is True
+        assert reopened._file._store is not store
+        assert store.read_only is False
         dgs = reopened.list_data_groups(retrieve_custom_name=True)
         assert dgs == [{"name": "Data_0", "index": 0, "custom_name": "in_memory"}]
         spec, *_ = reopened.get_data(0).get_spectrum_in_image((0, 0, 0))

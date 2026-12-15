@@ -18,8 +18,8 @@ from zarr.core.buffer.core import default_buffer_prototype
 from brimfile._stores import (
     AnonymousS3Store,
     _LazyZipStore,
-    _parse_storage_url,
     _parse_list_objects_v2_xml,
+    _parse_storage_url,
     _resolve_s3_http_endpoints,
 )
 from brimfile.file_abstraction import sync
@@ -88,6 +88,56 @@ class TestStorageUrlParsing:
         assert list_url == "https://storage.googleapis.com/gcs-bucket"
         assert root_prefix == "a/b.brim.zarr"
         assert obj_base == ps
+
+    def test_aws_bucket_starting_with_s3_dash_and_legacy_path_style(self):
+        # Virtual-hosted buckets starting with 's3-'
+        for url, exp_endpoint in [
+            ("https://s3-data.s3.amazonaws.com/dir/data.brim.zarr", "s3.amazonaws.com"),
+            (
+                "https://s3-data.s3.eu-central-1.amazonaws.com/dir/data.brim.zarr",
+                "s3.eu-central-1.amazonaws.com",
+            ),
+            (
+                "https://s3-data.s3-us-west-2.amazonaws.com/dir/data.brim.zarr",
+                "s3-us-west-2.amazonaws.com",
+            ),
+        ]:
+            parsed = _parse_storage_url(url)
+            assert parsed["bucket"] == "s3-data"
+            assert parsed["endpoint"] == exp_endpoint
+            assert parsed["object_path"] == "dir/data.brim.zarr"
+            obj_base, list_url, root_prefix = _resolve_s3_http_endpoints(url)
+            assert list_url == f"https://s3-data.{exp_endpoint}"
+            assert root_prefix == "dir/data.brim.zarr"
+            assert obj_base == url
+
+        # Path-style AWS endpoints (current and legacy s3-<region>)
+        for url, exp_endpoint in [
+            ("https://s3.amazonaws.com/my-bucket/dir/data.brim.zarr", "s3.amazonaws.com"),
+            (
+                "https://s3-us-west-2.amazonaws.com/my-bucket/dir/data.brim.zarr",
+                "s3-us-west-2.amazonaws.com",
+            ),
+        ]:
+            parsed = _parse_storage_url(url)
+            assert parsed["bucket"] == "my-bucket"
+            assert parsed["endpoint"] == exp_endpoint
+            assert parsed["object_path"] == "dir/data.brim.zarr"
+            obj_base, list_url, root_prefix = _resolve_s3_http_endpoints(url)
+            assert list_url == f"https://{exp_endpoint}/my-bucket"
+            assert root_prefix == "dir/data.brim.zarr"
+            assert obj_base == url
+
+    def test_percent_encoded_url_prefix_decoding(self):
+        url = "https://example.com/my-bucket/dir/my%20data.brim.zarr"
+        parsed = _parse_storage_url(url)
+        assert parsed["bucket"] == "my-bucket"
+        assert parsed["object_path"] == "dir/my data.brim.zarr"
+
+        obj_base, list_url, root_prefix = _resolve_s3_http_endpoints(url)
+        assert obj_base == url
+        assert list_url == "https://example.com/my-bucket"
+        assert root_prefix == "dir/my data.brim.zarr"
 
 
 class TestLazyZipStore:
@@ -358,3 +408,138 @@ class TestAnonymousS3Store:
         ro = store.with_read_only(True)
         assert ro == store
         store.close()
+
+    def test_percent_encoded_url_lists_and_fetches_without_double_encoding(self):
+        url = "https://example.com/my-bucket/dir/my%20data.brim.zarr"
+        store = AnonymousS3Store(url, http_backend="urllib")
+        seen_urls: list[str] = []
+        listing_xml = (
+            b'<?xml version="1.0" encoding="UTF-8"?>'
+            b"<ListBucketResult>"
+            b"<IsTruncated>false</IsTruncated>"
+            b"<Contents><Key>dir/my data.brim.zarr/zarr.json</Key><Size>12</Size></Contents>"
+            b"<CommonPrefixes><Prefix>dir/my data.brim.zarr/Brillouin_data/</Prefix></CommonPrefixes>"
+            b"</ListBucketResult>"
+        )
+
+        async def _fake_raw(method, req_url, headers=None):
+            seen_urls.append(req_url)
+            if "list-type=2" in req_url:
+                return 200, {}, listing_xml
+            return 200, {}, b"{}"
+
+        store._raw_request = _fake_raw  # type: ignore[method-assign]
+        entries = sync(zarr.core.sync._collect_aiterator(store.list_dir("")))
+        assert entries == ("zarr.json", "Brillouin_data")
+        assert "%2520" not in seen_urls[0]
+        assert "prefix=dir%2Fmy%20data.brim.zarr%2F" in seen_urls[0]
+
+        proto = default_buffer_prototype()
+        buf = sync(store.get("zarr.json", prototype=proto))
+        assert buf is not None and buf.to_bytes() == b"{}"
+        assert seen_urls[1] == f"{url}/zarr.json"
+        store.close()
+
+    def test_region_redirect_succeeds_with_zero_retries(self):
+        store = AnonymousS3Store(
+            "https://mybucket.s3.amazonaws.com/root",
+            http_backend="urllib",
+            max_retries=0,
+        )
+        seen_urls: list[str] = []
+        responses = [
+            (301, {"x-amz-bucket-region": "eu-west-1"}, b""),
+            (200, {}, b"ok"),
+        ]
+
+        async def _fake_raw(method, req_url, headers=None):
+            seen_urls.append(req_url)
+            return responses.pop(0)
+
+        store._raw_request = _fake_raw  # type: ignore[method-assign]
+        proto = default_buffer_prototype()
+        buf = sync(store.get("zarr.json", prototype=proto))
+        assert buf is not None and buf.to_bytes() == b"ok"
+        assert seen_urls == [
+            "https://mybucket.s3.amazonaws.com/root/zarr.json",
+            "https://mybucket.s3.eu-west-1.amazonaws.com/root/zarr.json",
+        ]
+        store.close()
+
+    def test_pyfetch_timeout_applies_to_fetch_and_body_read(self, monkeypatch):
+        import sys
+
+        proto = default_buffer_prototype()
+
+        # 1. Stall inside pyfetch() itself -> TimeoutError
+        async def _stalled_pyfetch(url, **kwargs):
+            await asyncio.sleep(10)
+
+        monkeypatch.setitem(
+            sys.modules, "pyodide.http", SimpleNamespace(pyfetch=_stalled_pyfetch)
+        )
+        s_fetch = AnonymousS3Store(
+            "https://example.com/bucket/obj",
+            http_backend="pyfetch",
+            timeout=0.02,
+            max_retries=0,
+        )
+        with pytest.raises(TimeoutError):
+            sync(s_fetch.get("k", prototype=proto))
+        s_fetch.close()
+
+        # 2. Stall inside resp.bytes() -> TimeoutError
+        class _StalledBodyResponse:
+            status = 200
+            headers = {"Content-Length": "4"}
+
+            async def bytes(self):
+                await asyncio.sleep(10)
+
+        async def _fast_pyfetch_slow_body(url, **kwargs):
+            return _StalledBodyResponse()
+
+        monkeypatch.setitem(
+            sys.modules, "pyodide.http", SimpleNamespace(pyfetch=_fast_pyfetch_slow_body)
+        )
+        s_body = AnonymousS3Store(
+            "https://example.com/bucket/obj",
+            http_backend="pyfetch",
+            timeout=0.02,
+            max_retries=0,
+        )
+        with pytest.raises(TimeoutError):
+            sync(s_body.get("k", prototype=proto))
+        s_body.close()
+
+        # 3. Timeout triggers retry logic and succeeds on next attempt
+        class _OkResponse:
+            status = 200
+            headers = {"Content-Length": "2"}
+
+            async def bytes(self):
+                return b"ok"
+
+        attempts = 0
+
+        async def _flaky_pyfetch(url, **kwargs):
+            nonlocal attempts
+            attempts += 1
+            if attempts == 1:
+                await asyncio.sleep(10)
+            return _OkResponse()
+
+        monkeypatch.setitem(
+            sys.modules, "pyodide.http", SimpleNamespace(pyfetch=_flaky_pyfetch)
+        )
+        s_retry = AnonymousS3Store(
+            "https://example.com/bucket/obj",
+            http_backend="pyfetch",
+            timeout=0.02,
+            max_retries=1,
+            retry_backoff=0.001,
+        )
+        buf = sync(s_retry.get("k", prototype=proto))
+        assert buf is not None and buf.to_bytes() == b"ok"
+        assert attempts == 2
+        s_retry.close()

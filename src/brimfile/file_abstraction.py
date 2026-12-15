@@ -427,8 +427,11 @@ class _zarrFile(FileAbstraction):
         else:
             store, filename_str = _create_store(os.fspath(filename), mode, store_type)
 
+        # BRIM files use Zarr v3; forcing zarr_format=3 also avoids legacy v2
+        # metadata probing and blocks Zarr v2 pickle codecs (GHSA-jqc8-qjfv-5m6r
+        # on Pyodide's Zarr 3.2.1).
         self._root = sync(zarr_async.open_group(store=store, mode=mode, zarr_format=3))
-        self._store = store
+        self._store = self._root.store
         self.filename = filename_str
         self.version = version
 
