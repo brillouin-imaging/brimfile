@@ -1,10 +1,25 @@
 [build-system]
-requires = ["hatchling >= 1.26", "hatch-vcs >= 0.4"]
+requires = ["hatchling >= 1.26", "hatch-vcs >= 0.4", "setuptools-scm >= 9"]
 build-backend = "hatchling.build"
+
 [tool.hatch.version]
 source = "vcs"
+
 [tool.hatch.version.raw-options]
 version_scheme = "no-guess-dev"
+
+[tool.hatch.version.raw-options.scm.git]
+describe_command = [
+    "git",
+    "describe",
+    "--dirty",
+    "--tags",
+    "--long",
+    "--abbrev=40",
+    "--match",
+    "v[0-9]*",
+]
+
 [tool.hatch.build.hooks.vcs]
 version-file = "src/brimfile/_version.py"
 
