@@ -1,17 +1,14 @@
 """
-Tests for the pyodide `_zarrFile` implementation of `FileAbstraction`
-(`brimfile.file_abstraction`, the `if "pyodide" in sys.modules:` branch).
+Tests for running `brimfile` with Pyodide's native `zarr` package inside a real
+Pyodide runtime (Node.js + JSPI via `callPromising`).
 
-Unlike the native zarr backend, this branch can only be exercised inside a
-real pyodide runtime wrapping the real `ZarrFile` class from
-`src/js/zarr_file.js`. These tests drive that combination via a small Node.js
-script (`tests/js/pyodide_driver.mjs`) that loads pyodide (npm package,
-pinned to the exact version shipped with `panel convert` -- see
-tests/js/package.json), mounts the repo's `src/`
-directory into it, and executes a list of operations against
-`_AbstractFile(zarr_js, ...)`. All assertions happen here in Python.
+These tests drive Pyodide via a thin Node.js script (`tests/js/pyodide_driver.mjs`)
+that loads Pyodide (pinned to the exact version shipped with `panel convert` -- see
+`tests/js/package.json`), loads Pyodide's `numpy` and `zarr` packages, mounts the
+repository's `src/` tree (and optionally a host fixture directory via `mountNodeFS`),
+and executes operations against `brimfile`. All assertions happen here in Python.
 
-Requires a one-time `npm install` under tests/js (see tests/README.md).
+Requires a one-time `npm install` under `tests/js` (see `tests/README.md`).
 Tests are skipped automatically if Node.js or the installed dependencies are
 not available.
 """
@@ -23,6 +20,7 @@ import subprocess
 import urllib.error
 import urllib.request
 import warnings
+import zipfile
 from pathlib import Path
 
 import numpy as np
@@ -34,7 +32,6 @@ from brimfile.file_abstraction import sync as native_sync
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 JS_DIR = REPO_ROOT / "tests" / "js"
-ZARR_FILE_JS = REPO_ROOT / "src" / "js" / "zarr_file.js"
 DRIVER = JS_DIR / "pyodide_driver.mjs"
 RESULT_MARKER = "<<<RESULT>>>\n"
 
@@ -48,17 +45,24 @@ pytestmark = [
     pytest.mark.skipif(
         not _node_env_available(),
         reason="Node.js + `npm install` under tests/js are required for pyodide "
-        "_zarrFile tests (see tests/README.md)",
+        "tests (see tests/README.md)",
     ),
 ]
 
 
-def run_ops(base_url: str | None, ops: list[dict], timeout: float = 180) -> list[dict]:
-    """Run `ops` against the real pyodide `_zarrFile` (wrapping the real JS
-    `ZarrFile`) and return the list of per-op results/errors."""
+def run_ops(
+    target_path: str | None,
+    ops: list[dict],
+    *,
+    mount_dir: str | None = None,
+    timeout: float = 180,
+) -> list[dict]:
+    """Run `ops` inside a real Pyodide runtime and return per-op results/errors."""
     proc = subprocess.run(
-        ["node", str(DRIVER), str(ZARR_FILE_JS), str(REPO_ROOT / "src")],
-        input=json.dumps({"base_url": base_url, "ops": ops}),
+        ["node", str(DRIVER), str(REPO_ROOT / "src")],
+        input=json.dumps(
+            {"mount_dir": mount_dir, "target_path": target_path, "ops": ops}
+        ),
         capture_output=True,
         text=True,
         cwd=JS_DIR,
@@ -75,7 +79,17 @@ def run_ops(base_url: str | None, ops: list[dict], timeout: float = 180) -> list
             f"pyodide driver produced no result marker:\n"
             f"STDOUT:\n{proc.stdout}\nSTDERR:\n{proc.stderr}"
         )
-    return json.loads(proc.stdout[idx + len(RESULT_MARKER):])
+    return json.loads(proc.stdout[idx + len(RESULT_MARKER) :])
+
+
+def _zip_directory(src_dir: str, zip_path: str) -> str:
+    with zipfile.ZipFile(zip_path, "w", compression=zipfile.ZIP_STORED) as zf:
+        for dirpath, _, filenames in os.walk(src_dir):
+            for fn in filenames:
+                full = os.path.join(dirpath, fn)
+                rel = os.path.relpath(full, src_dir).replace(os.sep, "/")
+                zf.write(full, rel)
+    return zip_path
 
 
 def _extract_pyodide_version_from_convert_py(source: str) -> str:
@@ -97,7 +111,9 @@ def _get_latest_panel_pyodide_version() -> tuple[str, str] | None:
     Returns `None` if PyPI or GitHub raw content cannot be reached.
     """
     try:
-        with urllib.request.urlopen("https://pypi.org/pypi/panel/json", timeout=10) as resp:
+        with urllib.request.urlopen(
+            "https://pypi.org/pypi/panel/json", timeout=10
+        ) as resp:
             pypi_data = json.load(resp)
         latest_panel = str(pypi_data["info"]["version"])
 
@@ -135,7 +151,9 @@ class TestPyodideVersionSync:
 
         results = run_ops(None, [{"target": "pyodide_version"}])
         assert results[0]["ok"] is True, results[0]
-        runtime = results[0]["value"]
+        runtime = results[0]["value"]["pyodide"]
+        zarr_ver = results[0]["value"]["zarr"]
+        assert zarr_ver.startswith("3.")
 
         assert installed == declared and runtime == declared, (
             f"Loaded Pyodide runtime ({runtime!r}, installed package {installed!r}) "
@@ -158,155 +176,96 @@ class TestPyodideVersionSync:
 
 @pytest.fixture
 def brim_file_url(simple_brim_file, zarr_http_server):
-    """URL at which the `simple_brim_file` fixture is reachable, for the real
-    JS `ZarrFile.init_from_url()` to read from."""
+    """URL at which the `simple_brim_file` fixture is reachable over HTTP/S3."""
     return f"{zarr_http_server}/{os.path.basename(simple_brim_file)}"
 
 
-class TestPyodideZarrFileParity:
-    """Cross-checks the pyodide `_zarrFile` (wrapping the real zarr_file.js
-    `ZarrFile`, run inside an actual pyodide/Node runtime) against the native
-    zarr `_zarrFile` reading the identical on-disk file, so both backends are
-    verified against each other rather than only against themselves."""
+class TestPyodideNativeZarrParity:
+    """Cross-checks unified `brimfile` running inside Pyodide (with Pyodide's
+    native `zarr` package) against CPython `brimfile` across LocalStore,
+    _LazyZipStore, and AnonymousS3Store (pyfetch)."""
 
-    def test_get_attr_root_brim_version(self, simple_brim_file, brim_file_url):
+    @pytest.mark.parametrize("backend", ["local_zarr", "zip", "s3_http"])
+    def test_store_parity_with_native(
+        self, backend, simple_brim_file, tmp_path, zarr_http_server
+    ):
+        mount_dir = None
+        if backend == "local_zarr":
+            mount_dir = str(Path(simple_brim_file).parent)
+            target_path = f"/data/{os.path.basename(simple_brim_file)}"
+            expected_store_cls = "LocalStore"
+        elif backend == "zip":
+            zip_path = _zip_directory(simple_brim_file, str(tmp_path / "sample.brim.zip"))
+            mount_dir = str(tmp_path)
+            target_path = f"/data/{os.path.basename(zip_path)}"
+            expected_store_cls = "_LazyZipStore"
+        else:
+            target_path = f"{zarr_http_server}/{os.path.basename(simple_brim_file)}"
+            expected_store_cls = "AnonymousS3Store"
+
         results = run_ops(
-            brim_file_url, [{"method": "get_attr", "args": ["/", "brim_version"]}]
-        )
-        assert results[0]["ok"] is True
-
-        f = brim.File(simple_brim_file)
-        expected = native_sync(f._file.get_attr("/", "brim_version"))
-        f.close()
-
-        assert results[0]["value"] == expected
-
-    def test_object_exists(self, brim_file_url):
-        results = run_ops(
-            brim_file_url,
+            target_path,
             [
+                {"target": "open_warnings"},
+                {"target": "store_info"},
+                {"method": "get_attr", "args": ["/", "brim_version"]},
                 {"method": "object_exists", "args": ["Brillouin_data"]},
                 {"method": "object_exists", "args": ["does_not_exist"]},
-            ],
-        )
-        assert [r["value"] for r in results] == [True, False]
-
-    def test_list_objects(self, simple_brim_file, brim_file_url):
-        results = run_ops(
-            brim_file_url,
-            [{"method": "list_objects", "args": ["Brillouin_data"], "post": "sorted_list"}],
-        )
-        assert results[0]["ok"] is True
-
-        f = brim.File(simple_brim_file)
-        expected = sorted(native_sync(f._file.list_objects("Brillouin_data")))
-        f.close()
-
-        assert results[0]["value"] == expected
-
-    def test_list_attributes(self, simple_brim_file, brim_file_url):
-        results = run_ops(
-            brim_file_url,
-            [
-                {
-                    "method": "list_attributes",
-                    "args": ["Brillouin_data/Data_0"],
-                    "post": "sorted_list",
-                }
-            ],
-        )
-        assert results[0]["ok"] is True
-
-        f = brim.File(simple_brim_file)
-        expected = sorted(native_sync(f._file.list_attributes("Brillouin_data/Data_0")))
-        f.close()
-
-        assert results[0]["value"] == expected
-
-    def test_open_dataset_shape_and_data(self, simple_brim_file, brim_file_url):
-        results = run_ops(
-            brim_file_url,
-            [
+                {"method": "list_objects", "args": ["Brillouin_data"], "post": "sorted_list"},
+                {"method": "list_attributes", "args": ["Brillouin_data/Data_0"], "post": "sorted_list"},
                 {"method": "open_dataset", "args": ["Brillouin_data/Data_0/PSD"], "post": "shape"},
                 {"method": "open_dataset", "args": ["Brillouin_data/Data_0/PSD"], "post": "to_list"},
+                {"method": "get_attr", "args": ["Brillouin_data/Data_0", "nonexistent_attr_xyz"]},
+                {"method": "is_read_only", "args": []},
             ],
+            mount_dir=mount_dir,
         )
+
+        # No s3fs fallback warning should be emitted in Pyodide
         assert results[0]["ok"] is True
-        assert results[1]["ok"] is True
+        assert not any("s3fs" in w.lower() for w in results[0]["value"])
 
-        f = brim.File(simple_brim_file)
-        ds = native_sync(f._file.open_dataset("Brillouin_data/Data_0/PSD"))
-        expected_shape = list(ds.shape)
-        expected_data = np.asarray(ds).tolist()
-        f.close()
+        f_native = brim.File(simple_brim_file, mode="r")
+        expected_size = native_sync(f_native._file._store.getsize_prefix(""))
+        expected_members = native_sync(f_native._file._root.info_complete())._count_members
+        expected_version = native_sync(f_native._file.get_attr("/", "brim_version"))
+        expected_objs = sorted(native_sync(f_native._file.list_objects("Brillouin_data")))
+        expected_attrs = sorted(native_sync(f_native._file.list_attributes("Brillouin_data/Data_0")))
+        ds_native = native_sync(f_native._file.open_dataset("Brillouin_data/Data_0/PSD"))
+        expected_shape = list(ds_native.shape)
+        expected_data = np.asarray(ds_native).tolist()
+        f_native.close()
 
-        assert results[0]["value"] == expected_shape
-        assert results[1]["value"] == expected_data
+        assert results[1]["ok"] is True, results[1]
+        info = results[1]["value"]
+        assert info["store_type"] == expected_store_cls
+        assert info["size_empty"] == expected_size
+        assert info["size_slash"] == expected_size
+        assert info["member_count"] == expected_members
 
-    def test_get_attr_missing_raises_keyerror(self, brim_file_url):
-        results = run_ops(
-            brim_file_url,
-            [
-                {
-                    "method": "get_attr",
-                    "args": ["Brillouin_data/Data_0", "nonexistent_attr_xyz"],
-                }
-            ],
-        )
-        assert results[0]["ok"] is False
-        assert results[0]["error"].startswith("KeyError")
+        assert results[2]["value"] == expected_version
+        assert results[3]["value"] is True
+        assert results[4]["value"] is False
+        assert results[5]["value"] == expected_objs
+        assert results[6]["value"] == expected_attrs
+        assert results[7]["value"] == expected_shape
+        assert results[8]["value"] == expected_data
+        assert results[9]["ok"] is False and results[9]["error"].startswith("KeyError:")
+        assert results[10]["value"] is True
 
-    def test_is_read_only_always_true(self, brim_file_url):
-        # the JS ZarrFile backend is fetch-based and always read-only,
-        # regardless of the underlying store's actual mode.
-        results = run_ops(brim_file_url, [{"method": "is_read_only", "args": []}])
-        assert results[0]["value"] is True
-        assert results[0]["js_leaks"] == []
-
-
-class TestPyodideNoJsProxyLeaks:
-    """Verifies that no `pyodide.ffi.JsProxy` (including `JsException`) or
-    `pyodide.ffi.JsNull` leaks across the Pyodide/Python boundary into Python
-    values, NumPy arrays, attributes, or raised exception chains."""
-
-    def test_null_and_nested_null_attributes_convert_to_none(
-        self, tmp_path, zarr_http_server
-    ):
-        store_path = tmp_path / "null_attrs.zarr"
+    def test_dtypes_null_attrs_and_advanced_slicing(self, tmp_path, zarr_http_server):
+        store_path = tmp_path / "dtypes.zarr"
         root = zarr.open_group(str(store_path), mode="w")
         root.attrs["top_null"] = None
         root.attrs["element_size"] = [None, 0.5, 0.4]
         root.attrs["nested"] = {"a": None, "b": [1, {"c": None, "d": "ok"}]}
-
-        url = f"{zarr_http_server}/{store_path.name}"
-        results = run_ops(
-            url,
-            [
-                {"method": "get_attr", "args": ["/", "top_null"]},
-                {"method": "get_attr", "args": ["/", "element_size"]},
-                {"method": "get_attr", "args": ["/", "nested"]},
-            ],
-        )
-
-        for r in results:
-            assert r["ok"] is True
-            assert r["js_leaks"] == []
-        assert results[0]["value"] is None
-        assert results[1]["value"] == [None, 0.5, 0.4]
-        assert results[2]["value"] == {"a": None, "b": [1, {"c": None, "d": "ok"}]}
-
-    def test_array_dtypes_and_slicing_do_not_leak_jsproxy(
-        self, tmp_path, zarr_http_server
-    ):
-        store_path = tmp_path / "dtypes.zarr"
-        root = zarr.open_group(str(store_path), mode="w")
         root.create_array(
             "bool_arr", data=np.array([[True, False], [False, True]], dtype=bool)
         )
         root.create_array(
             "f16_arr", data=np.array([1.5, -2.25, 3.0], dtype=np.float16)
         )
-        root.create_array("i64_arr", data=np.array([-10, 20, 30], dtype=np.int64))
+        root.create_array("i64_arr", data=np.array([-10, 20, 30, 40, 50], dtype=np.int64))
         root.create_array("u64_arr", data=np.array([10, 20, 30], dtype=np.uint64))
         root.create_array(
             "str_arr", data=np.array(["alpha", "beta"], dtype=np.dtypes.StringDType())
@@ -316,141 +275,49 @@ class TestPyodideNoJsProxyLeaks:
         results = run_ops(
             url,
             [
-                {
-                    "method": "open_dataset",
-                    "args": ["bool_arr"],
-                    "post": "dtype_and_list",
-                },
-                {
-                    "method": "open_dataset",
-                    "args": ["bool_arr"],
-                    "post": "dtype_and_list",
-                    "slice": [0, 1],
-                },
-                {
-                    "method": "open_dataset",
-                    "args": ["f16_arr"],
-                    "post": "dtype_and_list",
-                },
-                {
-                    "method": "open_dataset",
-                    "args": ["i64_arr"],
-                    "post": "dtype_and_list",
-                    "slice": [[1, 3]],
-                },
-                {
-                    "method": "open_dataset",
-                    "args": ["u64_arr"],
-                    "post": "dtype_and_list",
-                },
-                {
-                    "method": "open_dataset",
-                    "args": ["str_arr"],
-                    "post": "dtype_and_list",
-                },
+                {"method": "get_attr", "args": ["/", "top_null"]},
+                {"method": "get_attr", "args": ["/", "element_size"]},
+                {"method": "get_attr", "args": ["/", "nested"]},
+                {"method": "open_dataset", "args": ["bool_arr"], "post": "dtype_and_list"},
+                {"method": "open_dataset", "args": ["bool_arr"], "post": "dtype_and_list", "slice": [0, 1]},
+                {"method": "open_dataset", "args": ["f16_arr"], "post": "dtype_and_list"},
+                # Strided and negative-index slicing (now natively supported in Pyodide!)
+                {"method": "open_dataset", "args": ["i64_arr"], "post": "dtype_and_list", "slice": [[0, 5, 2]]},
+                {"method": "open_dataset", "args": ["i64_arr"], "post": "dtype_and_list", "slice": [-1]},
+                {"method": "open_dataset", "args": ["u64_arr"], "post": "dtype_and_list"},
+                {"method": "open_dataset", "args": ["str_arr"], "post": "dtype_and_list"},
             ],
         )
 
         for r in results:
             assert r["ok"] is True, r
-            assert r["js_leaks"] == []
-            assert r["value"]["shape_is_tuple"] is True
 
-        assert results[0]["value"]["dtype"] == "bool"
-        assert results[0]["value"]["values"] == [[True, False], [False, True]]
-        assert results[1]["value"]["dtype"] == "bool"
-        assert results[1]["value"]["values"] is False
-        assert results[2]["value"]["dtype"] == "float16"
-        assert results[2]["value"]["values"] == [1.5, -2.25, 3.0]
-        assert results[3]["value"]["dtype"] == "int64"
-        assert results[3]["value"]["values"] == [20, 30]
-        assert results[4]["value"]["dtype"] == "uint64"
-        assert results[4]["value"]["values"] == [10, 20, 30]
-        assert results[5]["value"]["values"] == ["alpha", "beta"]
-
-    def test_errors_do_not_leak_jsexception_proxy(self, brim_file_url):
-        results = run_ops(
-            brim_file_url,
-            [
-                {
-                    "method": "get_attr",
-                    "args": ["Brillouin_data/Data_0", "nonexistent_attr"],
-                },
-                {"method": "open_group", "args": ["nonexistent_group"]},
-                {"method": "open_dataset", "args": ["nonexistent_dataset"]},
-                {"method": "list_attributes", "args": ["nonexistent_object"]},
-                {"target": "file_with_raw_jsproxy"},
-            ],
-        )
-
-        for r in results[:4]:
-            assert r["ok"] is False
-            assert r["error"].startswith("KeyError:")
-            assert r["js_leaks"] == []
-
-        assert results[4]["ok"] is False
-        assert results[4]["error"].startswith("TypeError:")
-        assert results[4]["js_leaks"] == []
-
-    def test_jsproxy_to_py_edge_cases_and_init_sanitization(self, brim_file_url):
-        results = run_ops(
-            brim_file_url,
-            [
-                {"target": "jsproxy_to_py", "args": ["null_val"]},
-                {"target": "jsproxy_to_py", "args": ["nested_nulls"]},
-                {"target": "jsproxy_to_py", "args": ["boxed_primitives"]},
-                {"target": "jsproxy_to_py", "args": ["bigint_vals"]},
-                {"target": "jsproxy_to_py", "args": ["opaque_fn"]},
-                {"target": "init_abstract_file_from_js"},
-            ],
-        )
-
-        assert results[0]["ok"] is True, results[0]
         assert results[0]["value"] is None
-        assert results[0]["js_leaks"] == []
-
-        assert results[1]["ok"] is True, results[1]
-        assert results[1]["value"] == {
-            "arr": [None, 0.5, 0.4],
-            "inner": {"x": None, "y": "ok"},
-            "u": None,
-        }
-        assert results[1]["js_leaks"] == []
-
-        assert results[2]["ok"] is True, results[2]
-        assert results[2]["value"] == ["hello", 42, True, 7]
-        assert results[2]["js_leaks"] == []
-
-        assert results[3]["ok"] is True, results[3]
-        assert results[3]["value"] == {"small": 42, "large": 9007199254740993}
-        assert results[3]["js_leaks"] == []
-
-        # Opaque JS objects (e.g. functions) must fail conversion rather than leaking JsProxy
-        assert results[4]["ok"] is False, results[4]
-        assert results[4]["error"].startswith("TypeError:")
-        assert results[4]["js_leaks"] == []
-
-        assert results[5]["ok"] is True, results[5]
-        assert results[5]["js_leaks"] == []
-        assert results[5]["value"] == {
-            "null_filename": "",
-            "null_version": None,
-            "boxed_filename": "hello",
-            "arr_version": [0, 2, 0],
-            "arr_version_is_tuple": True,
-        }
+        assert results[1]["value"] == [None, 0.5, 0.4]
+        assert results[2]["value"] == {"a": None, "b": [1, {"c": None, "d": "ok"}]}
+        assert results[3]["value"]["dtype"] == "bool"
+        assert results[3]["value"]["values"] == [[True, False], [False, True]]
+        assert results[4]["value"]["values"] is False
+        assert results[5]["value"]["dtype"] == "float16"
+        assert results[5]["value"]["values"] == [1.5, -2.25, 3.0]
+        assert results[6]["value"]["dtype"] == "int64"
+        assert results[6]["value"]["values"] == [-10, 30, 50]
+        assert results[7]["value"]["values"] == 50
+        assert results[8]["value"]["dtype"] == "uint64"
+        assert results[8]["value"]["values"] == [10, 20, 30]
+        assert results[9]["value"]["values"] == ["alpha", "beta"]
 
     @pytest.mark.parametrize("sparse", [False, True], ids=["dense", "sparse"])
-    def test_high_level_file_workflow_no_jsproxy_leaks(
+    def test_high_level_file_workflow_over_s3_and_zip(
         self,
         sparse,
         simple_brim_file,
         simple_brim_file_sparse,
+        tmp_path,
         zarr_http_server,
     ):
         brim_path = simple_brim_file_sparse if sparse else simple_brim_file
         if not sparse:
-            # Attach calibration and an unused (`None` -> JSON `null`) pixel-size axis
             f_edit = brim.File(brim_path, mode="r+")
             d_edit = f_edit.get_data(0)
             native_sync(
@@ -463,14 +330,17 @@ class TestPyodideNoJsProxyLeaks:
             )
             f_edit.close()
 
+        zip_path = _zip_directory(brim_path, str(tmp_path / "workflow.brim.zip"))
         url = f"{zarr_http_server}/{os.path.basename(brim_path)}"
-        results = run_ops(
-            url,
-            [{"target": "brim_file_workflow", "coord": [0, 1, 2]}],
-        )
 
-        assert results[0]["ok"] is True, results[0]
-        assert results[0]["js_leaks"] == []
+        results = run_ops(
+            None,
+            [
+                {"target": "brim_file_workflow", "path": url, "coord": [0, 1, 2]},
+                {"target": "brim_file_workflow", "path": f"/data/{os.path.basename(zip_path)}", "coord": [0, 1, 2]},
+            ],
+            mount_dir=str(tmp_path),
+        )
 
         f_native = brim.File(brim_path)
         expected_groups = f_native.list_data_groups(retrieve_custom_name=True)
@@ -481,10 +351,41 @@ class TestPyodideNoJsProxyLeaks:
             brim.AnalysisResults.PeakType.average,
         )
         all_q_native = ar_native.get_all_quantities_in_image((0, 1, 2))
+        expected_size = native_sync(f_native._file._store.getsize_prefix(""))
+        expected_members = native_sync(f_native._file._root.info_complete())._count_members
         f_native.close()
 
-        val = results[0]["value"]
-        assert val["data_groups"] == expected_groups
-        assert val["shift_shape"] == list(img_native.shape)
-        assert val["quantities"] == sorted(all_q_native.keys())
-        assert val["has_calibration"] is (not sparse)
+        for r in results:
+            assert r["ok"] is True, r
+            val = r["value"]
+            assert val["s3fs_warnings"] == []
+            assert val["data_groups"] == expected_groups
+            assert val["shift_shape"] == list(img_native.shape)
+            assert val["quantities"] == sorted(all_q_native.keys())
+            assert val["has_calibration"] is (not sparse)
+            assert val["size_slash"] == expected_size
+            assert val["member_count"] == expected_members
+            assert val["json_desc_len"] > 0
+
+    def test_write_codecs_and_memory_store_in_pyodide(self):
+        results = run_ops(
+            None,
+            [
+                {"target": "write_and_read_codecs"},
+                {"target": "memory_store_workflow"},
+            ],
+        )
+        assert results[0]["ok"] is True, results[0]
+        assert results[0]["value"] == {
+            "none": True,
+            "default": True,
+            "zlib": True,
+            "blosc": True,
+            "gzip": True,
+            "zstd": True,
+        }
+        assert results[1]["ok"] is True, results[1]
+        assert results[1]["value"]["data_groups"] == [
+            {"name": "Data_0", "index": 0, "custom_name": "mem_group"}
+        ]
+        assert results[1]["value"]["spec"] == [12.0, 13.0, 14.0, 15.0]

@@ -6,25 +6,20 @@ from typing import TYPE_CHECKING
 import numpy as np
 
 if TYPE_CHECKING:
+    import os
     from collections.abc import Sequence
     from typing import Any, Literal
 
     from numpy.typing import NDArray
-
-# don't import _AbstractFile if running in pyodide (it is defined in js)
-import sys
+    from zarr.abc.store import Store
 
 from . import subtypes, units
 from .constants import brim_obj_names
 from .data import Data
-from .file_abstraction import FileAbstraction, StoreType, Version, sync
+from .file_abstraction import FileAbstraction, StoreType, Version, _AbstractFile, sync
 from .validation import ValidationError, ValidationLevel, validate_json
 from .validation.json_descriptor import generate_json_descriptor
 
-# N.B. `TYPE_CHECKING` is always False at runtime, so the conditions on `sys.modules` in this file are
-# not affected by it. It only tells static type checkers (mypy) to analyze the non-pyodide implementation.
-if TYPE_CHECKING or "pyodide" not in sys.modules:
-    from .file_abstraction import _AbstractFile
 
 class File:
     """
@@ -35,51 +30,33 @@ class File:
     results, and validation helpers.
     """
 
-    if not TYPE_CHECKING and "pyodide" in sys.modules:
-        def __init__(self, file: Any) -> None:
-            import pyodide.ffi
+    def __init__(self, filename: str | os.PathLike[str] | Store, mode: Literal['r', 'r+', 'a', 'w', 'w-'] = 'r',
+                 store_type: StoreType = StoreType.AUTO, *,
+                 validate: bool = False) -> None:
+        """
+        Initialize the File object.
 
-            if isinstance(file, pyodide.ffi.JsProxy) or (
-                hasattr(pyodide.ffi, "JsNull")
-                and isinstance(file, pyodide.ffi.JsNull)
-            ):
-                file = None
-                raise TypeError(
-                    "file must be a Python FileAbstraction (_AbstractFile) instance, "
-                    "not a raw JavaScript proxy."
-                )
-            self._file = file
-            self._file.version = self._get_file_version_tuple()
-            if not self.is_valid():
-                raise ValueError("The brim file is not valid!")
-    else:
-        def __init__(self, filename: str, mode: Literal['r', 'r+', 'a', 'w', 'w-'] = 'r',
-                     store_type: StoreType = StoreType.AUTO, * ,
-                     validate: bool = False) -> None:
-            """
-            Initialize the File object.
-
-            Args:
-                filename (str): Path to the brim file.
-                mode: {'r', 'r+', 'a', 'w', 'w-'} the mode for opening the file (default is 'r' for read-only).
-                            See the definition of `mode` in `brimfile.file_abstraction._zarrFile.__init__()` for more details.
-                            'r' means read only (must exist); 'r+' means read/write (must exist);
-                            'a' means read/write (create if doesn't exist); 'w' means create (overwrite if exists); 'w-' means create (fail if exists).
-                store_type (StoreType): Type of the store to use, as defined in `brimfile.file_abstraction.StoreType`. Default is 'AUTO'.
-                validate (bool): Whether to validate the file upon initialization. Default is False.
-            """
-            self._file = _AbstractFile(
-                filename, mode=mode, store_type=store_type)
-            self._file.version = self._get_file_version_tuple()
-            if not self.is_valid():
-                raise ValueError("The brim file is not valid!")
-            if validate:
-                validation_errors: list[ValidationError] = self.validate()
-                for err in validation_errors:
-                    if err.level == ValidationLevel.WARNING or err.level == ValidationLevel.ERROR:
-                        warnings.warn(f"Validation warning at {err.path}: {err.message}")
-                    elif err.level == ValidationLevel.CRITICAL:
-                        raise ValueError(f"Validation error at {err.path}: {err.message}")
+        Args:
+            filename: Path/URL to the brim file, or an existing ``zarr.abc.store.Store`` instance.
+            mode: {'r', 'r+', 'a', 'w', 'w-'} the mode for opening the file (default is 'r' for read-only).
+                        See the definition of `mode` in `brimfile.file_abstraction._zarrFile.__init__()` for more details.
+                        'r' means read only (must exist); 'r+' means read/write (must exist);
+                        'a' means read/write (create if doesn't exist); 'w' means create (overwrite if exists); 'w-' means create (fail if exists).
+            store_type (StoreType): Type of the store to use, as defined in `brimfile.file_abstraction.StoreType` (ignored when a ``Store`` instance is passed). Default is 'AUTO'.
+            validate (bool): Whether to validate the file upon initialization. Default is False.
+        """
+        self._file = _AbstractFile(
+            filename, mode=mode, store_type=store_type)
+        self._file.version = self._get_file_version_tuple()
+        if not self.is_valid():
+            raise ValueError("The brim file is not valid!")
+        if validate:
+            validation_errors: list[ValidationError] = self.validate()
+            for err in validation_errors:
+                if err.level == ValidationLevel.WARNING or err.level == ValidationLevel.ERROR:
+                    warnings.warn(f"Validation warning at {err.path}: {err.message}")
+                elif err.level == ValidationLevel.CRITICAL:
+                    raise ValueError(f"Validation error at {err.path}: {err.message}")
 
     @staticmethod
     def _parse_version_tuple3(version: str | list[int | str] | tuple[int | str, ...]) -> Version:
@@ -169,19 +146,18 @@ class File:
         return True
 
     @classmethod
-    def create(cls, filename: str, store_type: StoreType = StoreType.AUTO, *, 
+    def create(cls, filename: str | os.PathLike[str] | Store, store_type: StoreType = StoreType.AUTO, *,
                brim_version: str = '0.2') -> File:
         """
-        Create a new brim file with the specified filename. If the file exists already it will generate an error.
+        Create a new brim file with the specified filename or store. If the file exists already it will generate an error.
 
         Args:
-            filename (str): Path to the brim file to be created.
-            store_type (StoreType): Type of the store to use, as defined in `brimfile.file_abstraction.StoreType`. Default is 'AUTO'.
+            filename: Path to the brim file to be created, or an empty writable ``zarr.abc.store.Store`` instance.
+            store_type (StoreType): Type of the store to use, as defined in `brimfile.file_abstraction.StoreType` (ignored when a ``Store`` instance is passed). Default is 'AUTO'.
             brim_version (str): Version of the brim file format to use. Default is '0.2'.
 
         Returns:
             File: An instance of the File class representing the newly created brim file.
-            store_type (str): Type of the store to use, as defined in `brimfile.file_abstraction.StoreType`. Default is 'AUTO'.
         """
         f = cls(filename, mode='w-', store_type=store_type)
 

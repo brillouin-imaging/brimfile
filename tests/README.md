@@ -13,8 +13,9 @@ The test suite is organized into multiple test files, each focusing on different
 - **`test_analysis_results.py`**: Tests for the AnalysisResults class (image retrieval, quantities, peak types)
 - **`test_integration.py`**: Integration tests for complete workflows and edge cases
 - **`test_utils.py`**: Tests for utility functions
-- **`test_file_abstraction.py`**: Tests for the native (zarr-backed) `_zarrFile` implementation of `FileAbstraction` (`brimfile.file_abstraction`), across `StoreType.ZARR` and `StoreType.ZIP`
-- **`test_file_abstraction_pyodide.py`**: Tests for the pyodide `_zarrFile` implementation of `FileAbstraction`, run inside a real pyodide runtime wrapping the real `src/js/zarr_file.js` `ZarrFile` class (see "Pyodide/JS tests" below)
+- **`test_stores.py`**: Tests for `_LazyZipStore`, `AnonymousS3Store`, and S3 URL parsing
+- **`test_file_abstraction.py`**: Tests for the zarr-backed `_zarrFile` implementation of `FileAbstraction` (`brimfile.file_abstraction`), across `StoreType.ZARR` and `StoreType.ZIP`
+- **`test_file_abstraction_pyodide.py`**: Tests for running unified `brimfile` (with Pyodide's native `zarr` package) inside a real Pyodide runtime via Node.js (see "Pyodide tests" below)
 - **`general.py`**: Original demonstration script (kept for reference)
 
 ## Running the Tests
@@ -41,40 +42,28 @@ pytest tests/test_file.py::TestFileCreation -v
 pytest tests/test_file.py::TestFileCreation::test_create_file_auto_store -v
 ```
 
-### Pyodide/JS tests
+### Pyodide tests
 
-`test_file_abstraction_pyodide.py` exercises the pyodide branch of `_zarrFile`
-against a real pyodide runtime (running in Node.js, no browser needed) wrapping
-the real `ZarrFile` class from `src/js/zarr_file.js`. These tests are skipped
-automatically unless Node.js is installed and the JS test dependencies have
-been installed once:
+`test_file_abstraction_pyodide.py` exercises `brimfile` with Pyodide's native
+`zarr` package inside a real Pyodide runtime (running in Node.js with JSPI via
+`callPromising`, no browser needed). These tests are skipped automatically
+unless Node.js is installed and `pyodide` has been installed under `tests/js`:
 
 ```bash
 cd tests/js
 npm install
 ```
 
-This installs, under `tests/js/node_modules` (not tracked, isolated from
-`pyproject.toml`):
-- `pyodide` (pinned to the exact version shipped with `panel convert`, currently `314.0.7`, and checked against `panel`'s `PYODIDE_VERSION` on every test run)
-- pinned local copies of `zarrita`, `@zarrita/storage`, and `fast-xml-parser`
-  (the same packages `zarr_file.js` imports from a CDN at runtime; a custom
-  Node ESM loader, `tests/js/loader.mjs`, redirects those CDN imports to these
-  local, version-pinned copies so the tests don't depend on the CDN being
-  reachable/unchanged)
+This installs `pyodide` under `tests/js/node_modules` (not tracked, isolated
+from `pyproject.toml`), pinned to the exact version shipped with `panel convert`
+(currently `314.0.7`, checked against `panel`'s `PYODIDE_VERSION` on every test
+run).
 
 Once installed, `pytest tests/ -v` picks the pyodide tests up automatically
 (marked `@pytest.mark.pyodide`). To run only them:
 
 ```bash
 pytest tests/test_file_abstraction_pyodide.py -v
-```
-
-The JavaScript initializer regression tests can also be run directly with
-Node.js 22.15 or later (23.x requires 23.5 or later):
-
-```bash
-node --test tests/js/test_init_file.mjs
 ```
 
 To skip them explicitly (e.g. if Node isn't available):
@@ -84,13 +73,12 @@ pytest tests/ -v -m "not pyodide"
 ```
 
 Internally, `tests/js/pyodide_driver.mjs` is a thin Node.js script that loads
-pyodide, mounts the repository's `src/` directory into pyodide's virtual
-filesystem, wraps a real `ZarrFile` instance (reading test fixtures over a
-local HTTP server started by the `zarr_http_server` fixture in `conftest.py`)
-with `_AbstractFile(...)`, and executes a list of operations sent as JSON over
-stdin, reporting raw JSON results back over stdout. All actual assertions are
-made in Python, in `test_file_abstraction_pyodide.py` -- the Node script is a
-mechanical executor only.
+Pyodide (plus Pyodide's `numpy` and `zarr` packages), mounts the repository's
+`src/` tree and optional fixture directories via `mountNodeFS`, and executes
+operations sent as JSON over stdin (reading local `.brim.zarr`/`.brim.zip`
+fixtures, in-memory `MemoryStore`s, and remote HTTP/S3 stores served by the
+`zarr_http_server` fixture in `conftest.py`), reporting raw JSON results back
+over stdout. All assertions live in Python, in `test_file_abstraction_pyodide.py`.
 
 ### Test Configuration
 

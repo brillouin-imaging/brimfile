@@ -225,3 +225,68 @@ class TestStoreTypes:
         f = brim.File.create(filename, store_type=brim.StoreType.ZARR)
         assert f.is_valid()
         f.close()
+
+    def test_open_existing_zarr_dir_without_zarr_extension(self, tmp_path, simple_brim_file):
+        """Opening an existing directory with StoreType.ZARR must not append '.zarr'."""
+        import shutil
+
+        renamed = tmp_path / "plain_folder_name"
+        shutil.copytree(simple_brim_file, renamed)
+
+        f = brim.File(renamed, mode="r", store_type=brim.StoreType.ZARR)
+        assert f.list_data_groups()
+        f.close()
+
+    def test_open_and_create_with_zarr_store_instance(self, sample_data):
+        """File.create and File.__init__ accept any zarr.abc.store.Store directly."""
+        store = zarr.storage.MemoryStore()
+        f = brim.File.create(store)
+        f.create_data_group(
+            sample_data["PSD"],
+            sample_data["frequency"],
+            sample_data["pixel_size"],
+            name="in_memory",
+        )
+        f.close()
+
+        reopened = brim.File(store, mode="r")
+        assert reopened.is_read_only() is True
+        assert reopened._file._store is not store
+        assert store.read_only is False
+        dgs = reopened.list_data_groups(retrieve_custom_name=True)
+        assert dgs == [{"name": "Data_0", "index": 0, "custom_name": "in_memory"}]
+        spec, *_ = reopened.get_data(0).get_spectrum_in_image((0, 0, 0))
+        assert spec.shape == sample_data["frequency"].shape
+        reopened.close()
+
+        with pytest.warns(UserWarning, match="store_type"):
+            warned = brim.File(store, mode="r", store_type=brim.StoreType.ZARR)
+            warned.close()
+
+    def test_s3_fallback_warns_without_s3fs_and_reads_file(
+        self, simple_brim_file, zarr_http_server, monkeypatch
+    ):
+        """When s3fs is unavailable on CPython, File falls back to AnonymousS3Store with a warning."""
+        import importlib.util
+
+        from brimfile._stores import AnonymousS3Store
+
+        orig_find_spec = importlib.util.find_spec
+
+        def _hide_s3fs(name, *args, **kwargs):
+            if name == "s3fs":
+                return None
+            return orig_find_spec(name, *args, **kwargs)
+
+        monkeypatch.setattr(importlib.util, "find_spec", _hide_s3fs)
+
+        url = f"{zarr_http_server}/{os.path.basename(simple_brim_file)}"
+        with pytest.warns(UserWarning, match="s3fs"):
+            f = brim.File(url, mode="r")
+        try:
+            assert isinstance(f._file._store, AnonymousS3Store)
+            dgs = f.list_data_groups(retrieve_custom_name=True)
+            assert len(dgs) == 1
+            assert dgs[0]["custom_name"] == "test_data"
+        finally:
+            f.close()
