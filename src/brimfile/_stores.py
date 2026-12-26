@@ -188,6 +188,12 @@ class _LazyZipStore(zarr.storage.ZipStore):
                     latest_sizes[name] = info.file_size
             return sum(latest_sizes.values())
 
+    def close(self) -> None:
+        if not self._is_open:
+            zarr.abc.store.Store.close(self)
+            return
+        super().close()
+
 
 def _select_http_backend(backend: HttpBackend) -> _ResolvedHttpBackend:
     if backend != "auto":

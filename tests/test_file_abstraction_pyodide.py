@@ -55,13 +55,19 @@ def run_ops(
     ops: list[dict],
     *,
     mount_dir: str | None = None,
+    mode: str = "jspi",
     timeout: float = 180,
 ) -> list[dict]:
     """Run `ops` inside a real Pyodide runtime and return per-op results/errors."""
     proc = subprocess.run(
         ["node", str(DRIVER), str(REPO_ROOT / "src")],
         input=json.dumps(
-            {"mount_dir": mount_dir, "target_path": target_path, "ops": ops}
+            {
+                "mount_dir": mount_dir,
+                "target_path": target_path,
+                "ops": ops,
+                "mode": mode,
+            }
         ),
         capture_output=True,
         text=True,
@@ -389,3 +395,132 @@ class TestPyodideNativeZarrParity:
             {"name": "Data_0", "index": 0, "custom_name": "mem_group"}
         ]
         assert results[1]["value"]["spec"] == [12.0, 13.0, 14.0, 15.0]
+
+
+class TestPyodideAsyncValidationNoJSPI:
+    """Runs `await validate_file_async(...)` via plain `pyodide.runPythonAsync`
+    (no JSPI / `callPromising`), with `BRIMFILE_IMPORT_VALIDATION_ONLY=1` and
+    `sync()` forbidden, mirroring `brim-validator`'s Web Worker contract."""
+
+    def test_validate_file_async_zip_and_zarr_without_jspi(
+        self, simple_brim_file, sample_data, tmp_path
+    ):
+        import asyncio
+        from datetime import datetime
+        from brimfile.validation import validate_file_async
+
+        # 1. Incomplete fixture (non-empty validation errors)
+        zarr_copy = tmp_path / "sample.brim.zarr"
+        shutil.copytree(simple_brim_file, zarr_copy)
+        zip_path = _zip_directory(simple_brim_file, str(tmp_path / "sample.brim.zip"))
+
+        # 2. Fully valid fixture (zero validation errors)
+        valid_zarr = tmp_path / "valid.brim.zarr"
+        f_valid = brim.File.create(valid_zarr, store_type=brim.StoreType.AUTO)
+        try:
+            d = f_valid.create_data_group(
+                sample_data["PSD"],
+                sample_data["frequency"],
+                sample_data["pixel_size"],
+                name="valid_data",
+            )
+            item = brim.Metadata.Item
+            md = d.get_metadata()
+            md.add(
+                brim.Metadata.Type.Experiment,
+                {"Datetime": datetime.now().isoformat(), "Temperature": item(22.0, "C")},
+            )
+            md.add(
+                brim.Metadata.Type.Optics,
+                {
+                    "Wavelength": item(660.0, "nm"),
+                    "Power": item(10.0, "mW"),
+                    "Resolution_x": item(0.5, "um"),
+                    "Resolution_y": item(0.5, "um"),
+                    "Resolution_z": item(1.0, "um"),
+                    "Lens_NA": 1.2,
+                    "Immersion_medium": brim.metadata.ImmersionMedium.water,
+                },
+            )
+            md.add(
+                brim.Metadata.Type.Brillouin,
+                {
+                    "Signal_type": brim.metadata.SignalType.spontaneous,
+                    "Scattering_angle": item(180.0, "deg"),
+                    "Phonons_measured": brim.metadata.PhononsMeasured.longitudinal,
+                    "Polarization_probed_analyzed": brim.metadata.PolarizationProbedAnalyzed.VV,
+                    "Shift_precision": item(10.0, "MHz"),
+                    "Width_precision": item(20.0, "MHz"),
+                },
+            )
+            md.add(
+                brim.Metadata.Type.Acquisition,
+                {
+                    "Scanning_strategy": brim.metadata.ScanningStrategy.point_scanning,
+                    "Acquisition_time": item(50.0, "ms"),
+                },
+            )
+            md.add(
+                brim.Metadata.Type.Spectrometer,
+                {
+                    "Type": brim.metadata.SpectrometerType.VIPA,
+                    "Resolution": item(100.0, "MHz"),
+                },
+            )
+            d.create_analysis_results_group(
+                {
+                    "shift": sample_data["shift"],
+                    "shift_units": "GHz",
+                    "width": sample_data["width"],
+                    "width_units": "GHz",
+                },
+                {
+                    "shift": sample_data["shift"],
+                    "shift_units": "GHz",
+                    "width": sample_data["width"],
+                    "width_units": "GHz",
+                },
+                name="valid_analysis",
+                fit_model=brim.Data.AnalysisResults.FitModel.Lorentzian,
+            )
+        finally:
+            f_valid.close()
+        valid_zip = _zip_directory(str(valid_zarr), str(tmp_path / "valid.brim.zip"))
+
+        expected_errors = [
+            {
+                "level": e.level.value,
+                "type": e.type.value,
+                "path": e.path,
+                "message": e.message,
+            }
+            for e in asyncio.run(validate_file_async(zarr_copy))
+        ]
+        assert len(expected_errors) > 0
+        assert asyncio.run(validate_file_async(valid_zarr)) == []
+
+        results = run_ops(
+            None,
+            [
+                {"path": f"/data/{zarr_copy.name}", "store_type": "zarr"},
+                {"path": f"/data/{os.path.basename(zip_path)}", "store_type": "zip"},
+                {"path": f"/data/{os.path.basename(zip_path)}", "store_type": None},
+                {"path": f"/data/{valid_zarr.name}", "store_type": "zarr"},
+                {"path": f"/data/{os.path.basename(valid_zip)}", "store_type": "zip"},
+            ],
+            mount_dir=str(tmp_path),
+            mode="async_no_jspi",
+        )
+
+        for r in results:
+            assert r["ok"] is True, r
+            val = r["value"]
+            assert val["loaded_before_run"] == []
+            assert val["loaded_after_run"] == []
+
+        assert results[0]["value"]["errors"] == expected_errors
+        assert results[1]["value"]["errors"] == expected_errors
+        assert results[2]["value"]["errors"] == expected_errors
+        assert results[3]["value"]["errors"] == []
+        assert results[4]["value"]["errors"] == []
+

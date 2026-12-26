@@ -8,9 +8,15 @@ from math import prod
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
+    import os
     from collections.abc import Sequence
     from typing import Any
 
+    from zarr.abc.store import Store
+
+    from ..file_abstraction import StoreType
+
+from .._paths import concatenate_paths
 from ..constants import brim_obj_names
 from ..metadata.schema import METADATA_SCHEMA
 from ..metadata.schema import Type as MetadataType
@@ -18,7 +24,6 @@ from ..metadata.types import MetadataItem, MetadataItemValidity
 from ..metadata.validation import validate_single_field
 from ..subtypes.constants import FEATURES as SUBTYPE_FEATURES
 from ..subtypes.constants import SubType
-from ..utils import concatenate_paths
 from .utils import (
     _Node,
     _NodeType,
@@ -1412,3 +1417,36 @@ def validate_json(json_descriptor: str) -> list[ValidationError]:
         ))
 
     return errs
+
+
+async def validate_file_async(
+    filename: str | os.PathLike[str] | Store,
+    store_type: StoreType | str | None = None,
+) -> list[ValidationError]:
+    """Asynchronously validate a brim file path, URL, or Zarr Store.
+
+    Unlike ``File(filename).validate()``, this runs completely asynchronously
+    without calling ``zarr.core.sync.sync()`` (so it works in Pyodide without
+    WebAssembly JSPI, e.g. in Safari) and validates the raw Zarr hierarchy
+    directly without constructing ``File``.
+
+    Args:
+        filename: Path or URL to a brim file, or a Zarr ``Store`` instance.
+        store_type: Optional store type (``StoreType`` enum or string value such
+            as ``'auto'``, ``'zip'``, ``'zarr'``, or ``'S3'``). Defaults to
+            ``StoreType.AUTO`` when ``None``.
+
+    Returns:
+        list[ValidationError]: A list of validation errors found in the brim file.
+            An empty list indicates the file is valid.
+    """
+    from ..file_abstraction import StoreType as _StoreType
+    from .json_descriptor import _resolve_store_type, generate_json_descriptor_async
+
+    resolved_store_type = (
+        _StoreType.AUTO if store_type is None else _resolve_store_type(store_type)
+    )
+    json_descriptor = await generate_json_descriptor_async(
+        filename, store_type=resolved_store_type
+    )
+    return validate_json(json_descriptor)

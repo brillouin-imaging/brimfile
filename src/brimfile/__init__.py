@@ -232,6 +232,35 @@ Once you have an `AnalysisResults` object, you can determine:
 
 For subtype-specific data and utilities (for example SinglePoint_VIPA helpers), see ``brimfile.subtypes``.
 
+## Validation
+
+You can validate an existing brim file against the specification by calling `brimfile.file.File.validate` on an opened `brimfile.file.File` instance (or by passing `validate=True` to `brimfile.file.File.__init__`):
+
+```Python
+from brimfile import File
+
+f = File("path/to/your/file.brim.zarr")
+errors = f.validate()
+for err in errors:
+    print(f"[{err.level.value}] {err.path}: {err.message}")
+f.close()
+```
+
+An empty list means the file is valid. In asynchronous or browser (Pyodide) environments where synchronous Zarr calls should be avoided, you can also use `brimfile.validation.validate_file_async` (e.g. `await validate_file_async("path/to/your/file.brim.zip")`).
+
+If the Zarr hierarchy JSON descriptor is generated externally (for example in another language or lightweight service), you can validate it directly with `brimfile.validation.validate_json`. Setting the environment variable `BRIMFILE_IMPORT_VALIDATION_ONLY=1` before importing `brimfile` skips importing `numpy`, `zarr`, and the rest of the package so validation runs using only the Python standard library:
+
+```Python
+import os
+os.environ["BRIMFILE_IMPORT_VALIDATION_ONLY"] = "1"
+
+from brimfile.validation import validate_json
+
+errors = validate_json(json_descriptor_str)
+```
+
+See `brimfile.validation` for the full specification of the expected JSON descriptor format.
+
 ## Example code
 
 Here is a simple example which creates a brim file with a data group and some metadata and then reads it back.
@@ -374,7 +403,7 @@ ar.save_image_to_OMETiff(ar_cls.Quantity.Shift, ar_cls.PeakType.average, filenam
 """
 
 try:
-    from ._version import __version__
+    from ._version import __version__ as __version__
 except ImportError:
     __version__ = "unknown"
 
@@ -387,11 +416,9 @@ _IMPORT_VALIDATION_ONLY = os.getenv("BRIMFILE_IMPORT_VALIDATION_ONLY", "").lower
 }
 
 if not _IMPORT_VALIDATION_ONLY:
-    from .analysis_results import AnalysisResults
-    from .calibration import Calibration
-    from .data import Data
-    from .file import File
-    from .file_abstraction import StoreType
-    from .metadata import Metadata
-
-    __all__ = ["__version__", "AnalysisResults", "Calibration", "Data", "File", "Metadata", "StoreType"]
+    from .analysis_results import AnalysisResults as AnalysisResults
+    from .calibration import Calibration as Calibration
+    from .data import Data as Data
+    from .file import File as File
+    from .file_abstraction import StoreType as StoreType
+    from .metadata import Metadata as Metadata

@@ -10,25 +10,8 @@ if TYPE_CHECKING:
 
     from numpy.typing import NDArray
 
+from ._paths import concatenate_paths as concatenate_paths
 from .file_abstraction import FileAbstraction, sync
-
-
-def concatenate_paths(*paths: str) -> str:
-    """
-    Concatenate multiple paths into a single path.
-
-    Args:
-        *paths: Paths to concatenate.
-
-    Returns:
-        str: The concatenated path. The concatenated path will have a leading '/' but no trailing '/'.
-    """
-    con_path = ''
-    for path in paths:
-        path = path.removesuffix('/')
-        path = path.removeprefix('/')
-        con_path += '/' + path
-    return con_path
 
 
 async def list_objects_matching_pattern_async(file: FileAbstraction, parent_obj: Any, regexp: str) -> list[tuple[str, ...]]:

@@ -21,7 +21,12 @@ const { loadPyodide } = await import('pyodide');
 
 async function main() {
   const input = JSON.parse(readFileSync(0, 'utf-8'));
-  const { mount_dir: mountDir = null, target_path: targetPath = null, ops = [] } = input;
+  const {
+    mount_dir: mountDir = null,
+    target_path: targetPath = null,
+    ops = [],
+    mode = 'jspi',
+  } = input;
 
   const pyodide = await loadPyodide({
     // keep stdout clean for our own JSON-on-stdout protocol below
@@ -34,6 +39,86 @@ async function main() {
     pyodide.mountNodeFS('/data', mountDir);
   }
   pyodide.globals.set('input_json', JSON.stringify({ target_path: targetPath, ops }));
+
+  if (mode === 'async_no_jspi') {
+    // Plain async execution via pyodide.runPythonAsync — NO JSPI / callPromising!
+    // Mirrors brim-validator's Web Worker contract (works in Safari/WebKit as well as Chrome/Firefox).
+    const resultsJson = await pyodide.runPythonAsync(`
+import os
+os.environ['BRIMFILE_IMPORT_VALIDATION_ONLY'] = '1'
+
+import sys
+if '/repo_src' not in sys.path:
+    sys.path.insert(0, '/repo_src')
+
+import json
+import zarr.core.sync
+import pyodide.ffi
+
+def _forbid_sync(*args, **kwargs):
+    raise AssertionError('sync()/JSPI must not be called in async_no_jspi mode')
+
+zarr.core.sync.sync = _forbid_sync
+if hasattr(pyodide.ffi, 'run_sync'):
+    pyodide.ffi.run_sync = _forbid_sync
+
+from brimfile import __version__
+from brimfile.validation import validate_file_async
+
+_forbidden_before_run = [
+    'brimfile.file_abstraction',
+    'brimfile.utils',
+    'brimfile.metadata.main',
+    'brimfile.subtypes.utils',
+    'brimfile.file',
+    'brimfile.data',
+    'brimfile.analysis_results',
+    'brimfile.calibration',
+]
+_loaded_before_run = [m for m in _forbidden_before_run if m in sys.modules]
+
+_payload = json.loads(input_json)
+_results = []
+for _op in _payload['ops']:
+    try:
+        _path = _op.get('path', _payload['target_path'])
+        _store_type = _op.get('store_type', None)
+        _errs = await validate_file_async(_path, store_type=_store_type)
+        _results.append({
+            'ok': True,
+            'value': {
+                'version': __version__,
+                'loaded_before_run': _loaded_before_run,
+                'loaded_after_run': [
+                    m for m in (
+                        'brimfile.file',
+                        'brimfile.data',
+                        'brimfile.analysis_results',
+                        'brimfile.calibration',
+                        'brimfile.metadata.main',
+                        'brimfile.subtypes.utils',
+                    )
+                    if m in sys.modules
+                ],
+                'errors': [
+                    {
+                        'level': e.level.value,
+                        'type': e.type.value,
+                        'path': e.path,
+                        'message': e.message,
+                    }
+                    for e in _errs
+                ],
+            },
+        })
+    except Exception as _e:
+        _results.append({'ok': False, 'error': f'{type(_e).__name__}: {_e}'})
+
+json.dumps(_results)
+`);
+    process.stdout.write('<<<RESULT>>>\n' + resultsJson);
+    return;
+  }
 
   const runner = await pyodide.runPythonAsync(`
 import sys
