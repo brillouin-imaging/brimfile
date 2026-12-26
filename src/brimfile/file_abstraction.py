@@ -102,7 +102,7 @@ class FileAbstraction(ABC):
         Compression options for datasets.
 
         `BLOSC`, `GZIP`, and `ZSTD` map to the bytes-to-bytes codecs natively
-        bundled with zarr (see https://zarr.readthedocs.io/en/stable/api/zarr/codecs/).
+        bundled with zarr (see the [zarr codecs documentation](https://zarr.readthedocs.io/en/stable/api/zarr/codecs/)).
         `ZLIB` is kept for backward compatibility and is equivalent to `BLOSC`
         with `cname='zlib'`.
         """
