@@ -274,7 +274,8 @@ class AnalysisResults:
             water_shift = Brillouin_shift_water(wavelength_nm, temperature_c, scattering_angle_deg)
             if np.nanmean(shift_arr) < 0:
                 water_shift = -water_shift
-            return shift_arr / water_shift - 1
+            contrast: NDArray[Any] = shift_arr / water_shift - 1
+            return contrast
         except Exception as e:
             raise ValueError(
                 f"Could not compute Elastic_contrast from metadata ({e}).")
@@ -297,7 +298,8 @@ class AnalysisResults:
             water_width = Brillouin_width_water(wavelength_nm, temperature_c, scattering_angle_deg)
             if np.nanmean(width_arr) < 0:
                 water_width = -water_width
-            return width_arr / water_width - 1
+            contrast: NDArray[Any] = width_arr / water_width - 1
+            return contrast
         except Exception as e:
             raise ValueError(
                 f"Could not compute Viscous_contrast from metadata ({e}).")

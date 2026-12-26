@@ -361,6 +361,7 @@ class AnonymousS3Store(Store):
         if self._client is not None and self._client_loop is running_loop:
             return self._client, False
 
+        client: Any
         if self._backend == "httpx":
             import httpx
 

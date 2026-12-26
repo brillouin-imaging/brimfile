@@ -63,7 +63,8 @@ def lorentzian(x: NDArray[np.floating[Any] | np.integer[Any]],
     array
         The value of the function at each point of the frequency array
     """
-    return b + a/( (2*(x-nu0)/gamma) ** 2 + 1)
+    res: NDArray[np.floating[Any]] = b + a/( (2*(x-nu0)/gamma) ** 2 + 1)
+    return res
 
 def dho(x: NDArray[np.floating[Any] | np.integer[Any]],
         nu0: float, gamma: float, a: float, b: float) -> NDArray[np.floating[Any]]:
@@ -90,7 +91,8 @@ def dho(x: NDArray[np.floating[Any] | np.integer[Any]],
     array
         The value of the function at each point of the frequency array
     """
-    return b + a * gamma**2 * (nu0**2 - gamma**2 / 4) / ((x**2 - nu0**2)**2 + (x * gamma)**2)
+    res: NDArray[np.floating[Any]] = b + a * gamma**2 * (nu0**2 - gamma**2 / 4) / ((x**2 - nu0**2)**2 + (x * gamma)**2)
+    return res
 
 def gaussian(x: NDArray[np.floating[Any] | np.integer[Any]], 
              nu0: float, gamma: float, a: float, b: float) -> NDArray[np.floating[Any]]:
@@ -180,5 +182,5 @@ def voigt(x: NDArray[np.floating[Any] | np.integer[Any]],
     gaussian_part = np.exp(-4.0 * np.log(2.0) * (dx / f) ** 2)
     lorentzian_part = 1.0 / (1.0 + (2.0 * dx / f) ** 2)
 
-    res = b + a * (eta * lorentzian_part + (1.0 - eta) * gaussian_part)
-    return res
+    out: NDArray[np.floating[Any]] = b + a * (eta * lorentzian_part + (1.0 - eta) * gaussian_part)
+    return out
